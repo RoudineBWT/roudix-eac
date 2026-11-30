@@ -32,17 +32,17 @@ in
   ogc = rec {
     flavor = "ogc";
     kernel = rec {
-      version = "7.3.4";
-      release = "ogc10.1.fc45";
+      version = "7.3.5";
+      release = "ogc3.1.fc45";
       modDirVersion = "${version}-${release}.x86_64";
       # Vanilla source of the same upstream version, for kernelPackages tools.
       upstream = {
         url = "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-${version}.tar.xz";
-        hash = "sha256-sRtt+Clejpkf8EC3GqpJlKi1XKojtrCSkH8ZW1hA/R8=";
+        hash = "sha256-jyk/g9VPC3ub5Whj68Xk6nnXPlMLSuVcVyvpfvOfCZA=";
       };
       # ghcr.io/ublue-os/akmods:ogc-<fcNN>-${modDirVersion}
       # @sha256:eb2de16215cbbd38bca0b1929bbfac1b157312655cfa7e138d8d213fe077ef5e
-      akmods = layer "akmods" "5fe28408b181e0cb96a2b30b4d0961e405b21365a812dbc693e689d3fe405610";
+      akmods = layer "akmods" "08b819e83a02333ba8d53676e6dd3398aef1a32e3d814f0c1cabdc5da38332e2";
     };
 
     # Universal Blue's builds of NVIDIA's open kernel modules for this kernel,
@@ -53,7 +53,7 @@ in
       version = "620.73.04";
       # ghcr.io/ublue-os/akmods-nvidia-open:ogc-<fcNN>-${kernel.modDirVersion}
       # @sha256:c94ae195e720e52ccab0e9e1c1261081613b621d64d58018f6d03c0a0e2ad1c1
-      akmods = layer "akmods-nvidia-open" "7f9a2391aa815b9cab72381ead5b3c51c49434a7c0f24dafabb89fd4d369b08f";
+      akmods = layer "akmods-nvidia-open" "ca2d6dca9d2480f16079c8b26f3ae5e1c3b999be9fbb6e375a6a095c93495ef9";
       # nixpkgs' nvidiaPackages.mkDriver arguments (nixpkgs' new_feature).
       userspace = {
         inherit version;
