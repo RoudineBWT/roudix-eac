@@ -7,7 +7,7 @@ in
   release = "fc45";
 
   kernel = rec {
-    version = "7.3.4";
+    version = "7.3.6";
     release = "300.fc45";
     modDirVersion = "${version}-${release}.x86_64";
     # Vanilla source of the same upstream version. Userspace tools in
@@ -16,20 +16,20 @@ in
     # builds from this.
     upstream = {
       url = "https://cdn.kernel.org/pub/linux/kernel/v${builtins.head (builtins.splitVersion version)}.x/linux-${version}.tar.xz";
-      hash = "sha256-sRtt+Clejpkf8EC3GqpJlKi1XKojtrCSkH8ZW1hA/R8=";
+      hash = "sha256-gYPUdadqD6/6ktbNUAr0IfWJ39AwCg8QYLuHXhHUVyM=";
     };
     rpms = {
       core = {
         url = "${koji}/kernel/${version}/${release}/x86_64/kernel-core-${modDirVersion}.rpm";
-        hash = "sha256-sREI3ElbmIO1Xrpf5eSH1AkGB2x6WYTwwlQ9jVYFzK8=";
+        hash = "sha256-HaNAegUpyADWlUC1ZBVtU0ZXiQHZyTi7hs9kqTwUbLY=";
       };
       modules-core = {
         url = "${koji}/kernel/${version}/${release}/x86_64/kernel-modules-core-${modDirVersion}.rpm";
-        hash = "sha256-M2Mx8XLkPfjLhPEcET02nfXzemxl1HTmuIvS3F2Gjow=";
+        hash = "sha256-c5snk8cv+56yYyZ+HgvF1okcAHwfR7/e2ACrm4BlwWw=";
       };
       modules = {
         url = "${koji}/kernel/${version}/${release}/x86_64/kernel-modules-${modDirVersion}.rpm";
-        hash = "sha256-vphg3aA3uN+/H7Ws/wNmDRz3u+0kEyao3wqSFCS5fKw=";
+        hash = "sha256-IORmlH8FkkO32ZoIpG7blJm+vdJxSNVxvCZ8nywwtzg=";
       };
     };
   };
