@@ -81,13 +81,16 @@ let
         # vendors' configs, Intel's in neither.
         "intel_iommu=on"
         "iommu.passthrough=0"
+        # Apply the sysctl from the kernel command line, early in boot.
+        # Easy Anti-Cheat checks for this exact cmdline setting.
+        "sysctl.kernel.kexec_load_disabled=1"
       ];
       # BPF LSM loaded and active: NixOS's security.lsm already appends `bpf`
       # and passes the list as `lsm=` (asserted below). Lockdown is an early
       # LSM, so `lsm=` doesn't need to name it.
 
-      # kexec disabled.
-      boot.kernel.sysctl."kernel.kexec_load_disabled" = 1;
+      # kexec_load_disabled is applied through systemd-sysctl's kernel
+      # command-line interface above, so it is present from early boot.
 
       # libbpf resolves CONFIG_* externs from /boot/config-$(uname -r) or
       # /proc/config.gz. Neither vendor's kernel has IKCONFIG; both keep their
