@@ -1,0 +1,45 @@
+name: "🐧 Build kernels"
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - "pkgs/**"
+      - ".github/workflows/build-kernels.yml"
+  push:
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - "pkgs/**"
+      - ".github/workflows/build-kernels.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-kernels-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.kernel }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        kernel:
+          - fedora-kernel
+          - bazzite-kernel
+          - bazzite-lts-kernel
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: DeterminateSystems/determinate-nix-action@v3
+
+      - name: Build kernel package
+        run: nix build -L --no-link ".#${{ matrix.kernel }}"
