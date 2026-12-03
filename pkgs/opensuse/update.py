@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Repin pkgs/opensuse/sources.nix and kernel-config to one Tumbleweed snapshot.
+
+openSUSE KMPs are built for one exact kernel release, so the kernel, every KMP,
+systemd-boot and shim are all taken from the same snapshot's primary.xml. Also
+pins openSUSE's signed NVIDIA open modules (a KMP too) and NVIDIA's userspace at
+the same version, whose hashes come from `nix store prefetch-file`.
+
+Run from anywhere (needs `rpm2cpio`, `cpio`, `zstd`, and `nix` for NVIDIA):
+  nix shell nixpkgs#python3 nixpkgs#rpm nixpkgs#cpio nixpkgs#zstd -c python3 pkgs/opensuse/update.py YYYYMMDD [--no-nvidia]
+
+Afterwards refresh the module list (it needs the kernel unpacked by Nix):
+  nix build .#opensuse-kernel.vendored && cp result/* pkgs/opensuse/
+"""
+
+import argparse
+import base64
+import io
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+KMPS = {
+    "bcachefs": "bcachefs-kmp-default",
+    "v4l2loopback": "v4l2loopback-kmp-default",
+}
+# openSUSE's signed build of NVIDIA's open modules (Turing and newer). There is
+# also a `-cuda-` variant meant for NVIDIA's CUDA repository; gaming wants this one.
+NVIDIA_KMP = "nvidia-open-driver-G06-signed-kmp-default"
+WANTED = {"kernel-default", "systemd-boot", "shim", NVIDIA_KMP, *KMPS.values()}
+NS = {"c": "http://linux.duke.edu/metadata/common", "r": "http://linux.duke.edu/metadata/repo"}
+KERNEL_ORG = "https://cdn.kernel.org/pub/linux/kernel/v{major}.x/linux-{v}.tar.xz"
+NVIDIA_RUN = "https://download.nvidia.com/XFree86/Linux-x86_64/{v}/NVIDIA-Linux-x86_64-{v}.run"
+NVIDIA_GH = "https://github.com/NVIDIA/{repo}/archive/refs/tags/{v}.tar.gz"
+
+
+def base(snapshot: str) -> str:
+    return f"https://download.opensuse.org/history/{snapshot}/tumbleweed/repo/oss"
+
+
+def fetch(url: str) -> bytes:
+    with urllib.request.urlopen(url) as r:
+        return r.read()
+
+
+def sri(kind: str, hexdigest: str) -> str:
+    return f"{kind}-{base64.b64encode(bytes.fromhex(hexdigest)).decode()}"
+
+
+def nix_prefetch(url: str, unpack: bool = False) -> str:
+    cmd = ["nix", "store", "prefetch-file", "--json", "--hash-type", "sha256"]
+    if unpack:
+        cmd.append("--unpack")
+    return json.loads(subprocess.run([*cmd, url], check=True, capture_output=True, text=True).stdout)["hash"]
+
+
+def packages(snapshot: str) -> dict[str, list[dict]]:
+    repomd = ET.fromstring(fetch(f"{base(snapshot)}/repodata/repomd.xml"))
+    href = repomd.find("r:data[@type='primary']/r:location", NS).get("href")
+    primary = subprocess.run(
+        ["zstd", "-dc"], input=fetch(f"{base(snapshot)}/{href}"), stdout=subprocess.PIPE, check=True
+    ).stdout
+    found: dict[str, list[dict]] = {}
+    for _, el in ET.iterparse(io.BytesIO(primary)):
+        if el.tag != f"{{{NS['c']}}}package":
+            continue
+        name = el.findtext("c:name", namespaces=NS)
+        if name in WANTED and el.findtext("c:arch", namespaces=NS) == "x86_64":
+            v = el.find("c:version", NS)
+            ck = el.find("c:checksum", NS)
+            found.setdefault(name, []).append({
+                "ver": v.get("ver"),
+                "rel": v.get("rel"),
+                "href": el.find("c:location", NS).get("href"),
+                "hash": sri(ck.get("type"), ck.text),
+            })
+        el.clear()
+    return found
+
+
+def only(found: dict[str, list[dict]], name: str, pred=lambda p: True) -> dict:
+    matches = [p for p in found.get(name, []) if pred(p)]
+    if len(matches) != 1:
+        sys.exit(f"{name}: expected exactly one match, found {[(p['ver'], p['rel']) for p in matches]}")
+    return matches[0]
+
+
+def pkg(p: dict, indent: str) -> str:
+    return f'{indent}urls = mirrors "{p["href"]}";\n{indent}hash = "{p["hash"]}";\n'
+
+
+def sources_text(snapshot, kernel, mod_dir, upstream_hash, kmps, nvidia, sdboot, shim) -> str:
+    kmp_text = "".join(
+        f'    {attr} = {{\n      version = "{p["ver"].split("_k")[0]}";\n{pkg(p, "      ")}    }};\n'
+        for attr, p in kmps.items()
+    )
+    major = kernel["ver"].split(".")[0]
+    if nvidia is None:
+        nvidia_text = "  nvidia = null;\n"
+    else:
+        kmp, version, hashes = nvidia
+        nvidia_text = (
+            "  nvidia = rec {\n"
+            f'    version = "{version}";\n'
+            "    kmp = {\n"
+            f"{pkg(kmp, '      ')}"
+            "    };\n"
+            "    # nixpkgs' nvidiaPackages.mkDriver arguments.\n"
+            "    userspace = {\n"
+            "      inherit version;\n"
+            f'      sha256_64bit = "{hashes["sha256_64bit"]}";\n'
+            f'      settingsSha256 = "{hashes["settingsSha256"]}";\n'
+            f'      persistencedSha256 = "{hashes["persistencedSha256"]}";\n'
+            "    };\n"
+            "  };\n"
+        )
+    return f"""# Pinned openSUSE Tumbleweed artifacts, all signed by the openSUSE Secure Boot
+# CA, which is on Epic's list of well-known keys. Generated by update.py; the
+# kernel, every KMP, systemd-boot and shim come from ONE dated snapshot, because
+# a KMP is built for one exact kernel release.
+#
+# Tumbleweed's live repo rotates fast, so each package is fetched from the dated
+# snapshot under /history first and from the live repo second.
+#
+# After a bump, refresh ./kernel-config and ./kernel-modules.list (update.py
+# writes the first; see ../vendor-kernel.nix for the second):
+#   nix build .#opensuse-kernel.vendored && cp result/* pkgs/opensuse/
+let
+  snapshot = "{snapshot}";
+  mirrors = file: [
+    "https://download.opensuse.org/history/${{snapshot}}/tumbleweed/repo/oss/${{file}}"
+    "https://download.opensuse.org/tumbleweed/repo/oss/${{file}}"
+  ];
+in
+{{
+  inherit snapshot;
+  release = "tumbleweed-${{snapshot}}";
+
+  kernel = {{
+    version = "{kernel["ver"]}";
+    modDirVersion = "{mod_dir}";
+    # Vanilla source of the same upstream version, for kernelPackages tools
+    # (turbostat, cpupower, ...). The kernel itself never builds from this.
+    upstream = {{
+      url = "{KERNEL_ORG.format(major=major, v=kernel["ver"])}";
+      hash = "{upstream_hash}";
+    }};
+    rpm = {{
+{pkg(kernel, "      ")}    }};
+  }};
+
+  # Out-of-tree modules built and signed by openSUSE for exactly this kernel.
+  kmps = {{
+{kmp_text}  }};
+
+  # openSUSE's signed build of NVIDIA's open kernel modules for this kernel,
+  # and NVIDIA's userspace at the exact same version (the driver refuses
+  # modules of another version). null when pinned with --no-nvidia: eacnix.nvidia
+  # then refuses to evaluate with vendor = "opensuse".
+{nvidia_text}
+  systemd-boot = {{
+    version = "{sdboot["ver"]}";
+{pkg(sdboot, "    ")}  }};
+
+  # Only used to extract the openSUSE Secure Boot CA certificate.
+  shim = {{
+{pkg(shim, "    ")}  }};
+}}
+"""
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("snapshot", help="Tumbleweed snapshot, YYYYMMDD")
+    ap.add_argument("--no-nvidia", action="store_true", help="don't pin NVIDIA's modules and userspace")
+    args = ap.parse_args()
+    if not re.fullmatch(r"\d{8}", args.snapshot):
+        sys.exit("snapshot must look like 20261130")
+    snapshot = args.snapshot
+    found = packages(snapshot)
+
+    kernel = only(found, "kernel-default")
+    krel = kernel["rel"].split(".")[0]
+    mod_dir = f"{kernel['ver']}-{krel}-default"
+    suffix = f"_k{kernel['ver']}_{krel}"
+    kmps = {attr: only(found, name, lambda p: p["ver"].endswith(suffix)) for attr, name in KMPS.items()}
+    sdboot = only(found, "systemd-boot")
+    shim = only(found, "shim")
+
+    nvidia = None
+    if not args.no_nvidia:
+        kmp = only(found, NVIDIA_KMP, lambda p: p["ver"].endswith(suffix))
+        version = kmp["ver"].split("_k")[0]
+        print(f"NVIDIA {version}: hashing NVIDIA's userspace (a few hundred MB)...", file=sys.stderr)
+        nvidia = (kmp, version, {
+            "sha256_64bit": nix_prefetch(NVIDIA_RUN.format(v=version)),
+            "settingsSha256": nix_prefetch(NVIDIA_GH.format(repo="nvidia-settings", v=version), unpack=True),
+            "persistencedSha256": nix_prefetch(NVIDIA_GH.format(repo="nvidia-persistenced", v=version), unpack=True),
+        })
+
+    upstream_hash = nix_prefetch(KERNEL_ORG.format(major=kernel["ver"].split(".")[0], v=kernel["ver"]))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        rpm = Path(tmp) / "kernel.rpm"
+        rpm.write_bytes(fetch(f"{base(snapshot)}/{kernel['href']}"))
+        member = f"./usr/lib/modules/{mod_dir}/config"
+        subprocess.run(f"rpm2cpio {rpm} | cpio -idm --quiet {member}", shell=True, cwd=tmp, check=True)
+        (HERE / "kernel-config").write_bytes((Path(tmp) / member).read_bytes())
+
+    (HERE / "sources.nix").write_text(
+        sources_text(snapshot, kernel, mod_dir, upstream_hash, kmps, nvidia, sdboot, shim)
+    )
+    print(
+        f"pinned {snapshot}: kernel {mod_dir}, "
+        + ", ".join(f"{a} {p['ver']}" for a, p in kmps.items())
+        + (f", NVIDIA {nvidia[1]}" if nvidia else "")
+    )
+    print("now: nix build .#opensuse-kernel.vendored && cp result/* pkgs/opensuse/")
+
+
+if __name__ == "__main__":
+    main()

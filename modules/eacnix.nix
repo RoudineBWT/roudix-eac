@@ -48,8 +48,8 @@ let
       nvidiaEnabled = config.hardware.nvidia.enabled;
       nvidiaHint = lib.optionalString (nvidiaEnabled && !cfg.nvidia.enable) ''
 
-        For NVIDIA's driver, use Universal Blue's signed modules instead:
-          eacnix.vendor = "bazzite";
+        For NVIDIA's driver, use a vendor's signed modules instead:
+          eacnix.vendor = "bazzite" (or "opensuse");
           eacnix.nvidia.enable = true;'';
     in
     {
@@ -84,7 +84,18 @@ let
         # Apply the sysctl from the kernel command line, early in boot.
         # Easy Anti-Cheat checks for this exact cmdline setting.
         "sysctl.kernel.kexec_load_disabled=1"
+      ]
+      # openSUSE's kernel doesn't force module signatures on its own beyond
+      # lockdown, and its AMD IOMMU is not on in every config: say both.
+      ++ lib.optionals (cfg.vendor == "opensuse") [
+        "module.sig_enforce=1"
+        "amd_iommu=on"
       ];
+
+      # openSUSE's signed out-of-tree modules (bcachefs, v4l2loopback, ...):
+      # signed with the kernel's own keys, so unlike a locally built module
+      # they load under lockdown.
+      boot.extraModulePackages = lib.optionals (cfg.vendor == "opensuse") (map (name: vendor.kmps.${name}) cfg.opensuse.kmps);
       # BPF LSM loaded and active: NixOS's security.lsm already appends `bpf`
       # and passes the list as `lsm=` (asserted below). Lockdown is an early
       # LSM, so `lsm=` doesn't need to name it.
@@ -148,7 +159,19 @@ let
         }
         {
           assertion = cfg.nvidia.enable -> vendor.nvidia != null;
-          message = "eacnix.nvidia.enable needs eacnix.vendor = \"bazzite\": ${vendorName} ships no signed NVIDIA modules.";
+          message =
+            if cfg.vendor == "opensuse" then
+              "eacnix.nvidia.enable with vendor = \"opensuse\": pkgs/opensuse/sources.nix has no NVIDIA pin yet. Run pkgs/opensuse/update.py (it pins openSUSE's signed NVIDIA modules and NVIDIA's userspace)."
+            else
+              "eacnix.nvidia.enable needs eacnix.vendor = \"bazzite\" or \"opensuse\": ${vendorName} ships no signed NVIDIA modules.";
+        }
+        {
+          assertion = cfg.opensuse.kmps != [ ] -> cfg.vendor == "opensuse";
+          message = "eacnix.opensuse.kmps only applies with eacnix.vendor = \"opensuse\".";
+        }
+        {
+          assertion = cfg.vendor == "opensuse" && cfg.nvidia.enable -> cfg.nvidia.flavor == "open";
+          message = "eacnix: openSUSE signs only NVIDIA's open modules (Turing and newer). For older GPUs use eacnix.vendor = \"bazzite\" with the proprietary flavor.";
         }
         {
           assertion = cfg.nvidia.enable -> nvidiaEnabled;
@@ -170,13 +193,26 @@ in
       type = lib.types.enum [
         "fedora"
         "bazzite"
+        "opensuse"
       ];
       default = "fedora";
       description = ''
         Whose signed kernel the eac path boots: Fedora's
-        (`pkgs/fedora/sources.nix`) or Bazzite's (`pkgs/bazzite/sources.nix`),
-        both behind Fedora's shim and grub, which is signed by both Microsoft
-        UEFI CAs (2011 and 2023).
+        (`pkgs/fedora/sources.nix`), Bazzite's (`pkgs/bazzite/sources.nix`) or
+        openSUSE Tumbleweed's (`pkgs/opensuse/sources.nix`).
+
+        Fedora and Bazzite boot behind Fedora's shim and grub, which is signed
+        by both Microsoft UEFI CAs (2011 and 2023).
+
+        openSUSE has no shim and no MOK: the firmware starts openSUSE's
+        signed systemd-boot directly, which needs openSUSE's Secure Boot CA in
+        the firmware's `db` (Epic lists it as well-known, and its FAQ allows
+        extra keys in `db`). This module exposes the certificate as
+        `system.build.eacnix.dbCerts`; with sbctl, copy it to
+        `<pkiBundle>/keys/custom/db/` and enroll with
+        `sbctl enroll-keys -m -f --custom` (the firmware must be in Setup
+        Mode). Everything else on the machine boots as before. Its signed NVIDIA
+        modules (`eacnix.nvidia`) and KMPs (`eacnix.opensuse.kmps`) need no MOK either.
 
         Bazzite's kernel is signed with Universal Blue's certificate, which
         has to be enrolled as a MOK once (`eacnix-enroll-mok`, then
@@ -201,21 +237,35 @@ in
       '';
     };
 
+    opensuse.kmps = lib.mkOption {
+      type = lib.types.listOf (lib.types.enum (lib.attrNames (import ../pkgs/opensuse/sources.nix).kmps));
+      default = [ ];
+      example = [ "v4l2loopback" ];
+      description = ''
+        With `eacnix.vendor = "opensuse"`: the out-of-tree modules to load
+        from openSUSE's signed builds (`kmp-default` packages), pinned in
+        `pkgs/opensuse/sources.nix`. A locally built module is left out of the
+        eac system; these load, because the kernel trusts them through
+        openSUSE's keys. NVIDIA's has its own option, `eacnix.nvidia`.
+      '';
+    };
+
     nvidia = {
       enable = lib.mkOption {
         type = lib.types.bool;
         default = false;
         description = ''
-          On the eac path, run NVIDIA's driver from Universal Blue's signed
-          builds of NVIDIA's kernel modules, with NVIDIA's userspace at the
-          same version (both pinned in `pkgs/bazzite/sources.nix`). The
-          modules are signed with the same MOK as Bazzite's kernel. It
-          replaces `hardware.nvidia.package` and sets `hardware.nvidia.open`
-          from `flavor`, in the eac system only; the normal system keeps its
-          own driver. Needs `eacnix.vendor = "bazzite"` and NVIDIA's driver
-          enabled (`services.xserver.videoDrivers`). Epic allows out-of-tree
-          modules, NVIDIA's named, built by an organization and signed with a
-          well-known key.
+          On the eac path, run NVIDIA's driver from a vendor's signed builds
+          of NVIDIA's kernel modules, with NVIDIA's userspace at the same
+          version (both pinned in the vendor's `sources.nix`). Universal Blue's
+          are signed with the same MOK as Bazzite's kernel; openSUSE's with the
+          kernel's own keys, so they need no MOK. It replaces
+          `hardware.nvidia.package` and sets `hardware.nvidia.open` from
+          `flavor`, in the eac system only; the normal system keeps its own
+          driver. Needs `eacnix.vendor = "bazzite"` or `"opensuse"` and
+          NVIDIA's driver enabled (`services.xserver.videoDrivers`). Epic
+          allows out-of-tree modules, NVIDIA's named, built by an organization
+          and signed with a well-known key.
         '';
       };
 
@@ -226,14 +276,15 @@ in
         ];
         default = "open";
         description = ''
-          `open`: NVIDIA's open kernel modules (615 branch), for Turing
-          (GTX 16xx, RTX 20xx) and newer, on Bazzite's current kernel.
+          `open`: NVIDIA's open kernel modules, for Turing
+          (GTX 16xx, RTX 20xx) and newer: the 615 branch on Bazzite's current
+          kernel, whatever openSUSE ships (580 as of writing) on openSUSE's.
           `proprietary`: NVIDIA's proprietary modules (580 branch), only for
           pre-Turing GPUs (Maxwell, Pascal, Volta), with limited support: it's
           tested only in a VM without a GPU, never on pre-Turing hardware.
           Universal Blue builds these modules only for Bazzite's LTS kernel,
           so choosing it moves the eac path to that kernel, as Bazzite's own
-          `bazzite-nvidia` image does.
+          `bazzite-nvidia` image does. openSUSE has no proprietary flavor.
         '';
       };
     };
@@ -384,6 +435,10 @@ in
           config.boot.loader.efi.efiSysMountPoint
           "--chain"
           vendor.bootChain
+          "--chain-dir"
+          vendor.chainDir
+          "--kind"
+          vendor.bootKind
           "--dir"
           cfg.boot.directory
           "--generations"
@@ -424,7 +479,8 @@ in
       '';
       eac-reboot = pkgs.writeShellScriptBin "eac-reboot" ''
         set -e
-        ${lib.getExe eacnix-boot} next --label ${lib.escapeShellArg cfg.boot.label}
+        ${lib.getExe eacnix-boot} next --label ${lib.escapeShellArg cfg.boot.label} \
+          --kind ${vendor.bootKind} --esp ${lib.escapeShellArg config.boot.loader.efi.efiSysMountPoint}
         exec systemctl reboot
       '';
     in
@@ -444,7 +500,12 @@ in
         ++ lib.optional (vendor.moks != [ ]) eacnix-enroll-mok;
 
         system.build.eacnix = {
-          inherit (vendor) kernel bootChain moks;
+          inherit (vendor)
+            kernel
+            bootChain
+            moks
+            dbCerts
+            ;
           inherit
             eacnix-boot
             eacnix-check
@@ -501,12 +562,24 @@ in
           }
         ];
 
-        warnings = lib.optional (!config.boot.loader.systemd-boot.enable && !lanzaboote) ''
-          eacnix: the vendor boot path is only installed automatically alongside
-          systemd-boot or lanzaboote. Run this after each switch, or set
-          eacnix.boot.install = false:
-            ${installCommand}
-        '';
+        warnings =
+          lib.optional (!config.boot.loader.systemd-boot.enable && !lanzaboote) ''
+            eacnix: the vendor boot path is only installed automatically alongside
+            systemd-boot or lanzaboote. Run this after each switch, or set
+            eacnix.boot.install = false:
+              ${installCommand}
+          ''
+          ++ lib.optional (vendor.bootKind == "systemd-boot" && (config.boot.loader.systemd-boot.enable || lanzaboote)) ''
+            eacnix: ${vendorName}'s systemd-boot reads its entries from the ESP's /loader/entries,
+            which is also where your own systemd-boot lists them: its menu will show the eac
+            generations too. Don't boot those from there (they would run the vendor kernel behind
+            your own loader, which EAC rejects); use eac-reboot or the "${cfg.boot.label}" firmware entry.
+          ''
+          ++ lib.optional (vendor.dbCerts != [ ] && (config.boot.lanzaboote.autoEnrollKeys.enable or false)) ''
+            eacnix: ${vendorName}'s boot path needs its CA in the firmware's db, which
+            boot.lanzaboote.autoEnrollKeys does not enroll. Enroll it with sbctl
+            (see eacnix.vendor), or the eac entry won't start.
+          '';
       })
     ]
   );

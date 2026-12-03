@@ -5,6 +5,8 @@
   runCommand,
   efibootmgr,
   util-linux,
+  # bootctl, for `next` with a systemd-boot chain (LoaderEntryOneShot).
+  systemd,
 }:
 
 let
@@ -23,6 +25,7 @@ runCommand "eacnix-boot"
         lib.makeBinPath [
           efibootmgr
           util-linux
+          systemd
         ]
       }
   ''

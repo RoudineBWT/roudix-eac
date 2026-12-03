@@ -3,32 +3,52 @@
 let
   fedoraSources = import ./fedora/sources.nix;
   bazziteSources = import ./bazzite/sources.nix;
+  opensuseSources = import ./opensuse/sources.nix;
 
   # Everything eacnix takes from one vendor, for modules/eacnix.nix to pick
-  # from with `eacnix.vendor`. `chainDir` must match VENDORS in eacnix-boot.py.
+  # from with `eacnix.vendor`. `bootKind` is a key of CHAINS in eacnix-boot.py.
   vendor =
     {
       kernel,
       bootChain,
+      # Directory of the chain's files inside `bootChain`.
       chainDir,
+      # "shim-grub" (Fedora's shim and grub) or "systemd-boot" (the vendor's
+      # signed systemd-boot, started by the firmware itself).
+      bootKind ? "shim-grub",
       # Well-known MOK certificates the vendor's boot path needs enrolled.
       moks ? [ ],
+      # CA certificates (DER) the firmware's db must hold for the boot path to
+      # start (`sbctl enroll-keys --custom`).
+      dbCerts ? [ ],
       # NVIDIA's driver with the vendor's signed open modules (`.open`), or
       # null when the vendor ships none.
       nvidia ? null,
+      # The vendor's signed out-of-tree modules (name -> module package).
+      kmps ? { },
+      # Replaces the shim-based check, for chains without a shim.
+      check ? null,
     }:
     {
       inherit
         kernel
         bootChain
+        chainDir
+        bootKind
         moks
+        dbCerts
         nvidia
+        kmps
         ;
       linuxPackages = pkgs.linuxPackagesFor kernel;
-      eacnix-check = pkgs.callPackage ./eacnix-check {
-        shim = "${bootChain}/${chainDir}/shimx64.efi";
-        wellKnownMoks = moks;
-      };
+      eacnix-check =
+        if check != null then
+          check
+        else
+          pkgs.callPackage ./eacnix-check {
+            shim = "${bootChain}/${chainDir}/shimx64.efi";
+            wellKnownMoks = moks;
+          };
     };
 in
 rec {
@@ -62,7 +82,44 @@ rec {
     linuxPackages = vendors.bazzite-lts.linuxPackages;
   };
 
+  # openSUSE Tumbleweed's kernel behind its signed systemd-boot, which the
+  # firmware starts directly once openSUSE's CA is in its db. No shim, no MOK.
+  opensuse-boot-chain = pkgs.callPackage ./opensuse/boot-chain.nix { sources = opensuseSources; };
+  opensuse-kernel = pkgs.callPackage ./opensuse/kernel.nix {
+    sources = opensuseSources;
+    caPem = "${opensuse-boot-chain}/opensuse-ca.pem";
+    # Otherwise callPackage fills it from pkgs.kernelPatches.
+    kernelPatches = [ ];
+  };
+  opensuse-buildKmp = pkgs.callPackage ./opensuse/kmp.nix { sources = opensuseSources; };
+  opensuse-kmps = pkgs.lib.mapAttrs (
+    name: kmp:
+    opensuse-buildKmp {
+      pname = "${name}-opensuse";
+      inherit (kmp) version urls hash;
+    }
+  ) opensuseSources.kmps;
+  opensuse-nvidia =
+    if opensuseSources.nvidia == null then
+      null
+    else
+      pkgs.callPackage ./opensuse/nvidia.nix {
+        buildKmp = opensuse-buildKmp;
+        sources = opensuseSources;
+        linuxPackages = vendors.opensuse.linuxPackages;
+      };
+
   vendors = {
+    opensuse = vendor {
+      kernel = opensuse-kernel;
+      bootChain = opensuse-boot-chain;
+      chainDir = "EFI/opensuse";
+      bootKind = "systemd-boot";
+      dbCerts = [ "${opensuse-boot-chain}/opensuse-ca.der" ];
+      nvidia = opensuse-nvidia;
+      kmps = opensuse-kmps;
+      check = pkgs.callPackage ./opensuse/eacnix-check { ca = "${opensuse-boot-chain}/opensuse-ca.der"; };
+    };
     fedora = vendor {
       kernel = fedora-kernel;
       bootChain = fedora-boot-chain;
@@ -90,6 +147,7 @@ rec {
   linuxPackages-fedora = vendors.fedora.linuxPackages;
   linuxPackages-bazzite = vendors.bazzite.linuxPackages;
   linuxPackages-bazzite-lts = vendors.bazzite-lts.linuxPackages;
+  linuxPackages-opensuse = vendors.opensuse.linuxPackages;
 
   eacnix-boot = pkgs.callPackage ./eacnix-boot { };
   # The check as packaged for Fedora; the module uses its vendor's.

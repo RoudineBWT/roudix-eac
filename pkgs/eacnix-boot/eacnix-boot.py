@@ -11,6 +11,16 @@ them through systemd-boot would put an unsigned loader in the measured chain.
 For the same reason, `--hide-systemd-boot-entries` deletes the entries
 systemd-boot itself writes for the eac specialisation, and
 `--hide-uki-entries` deletes the UKIs lanzaboote builds for it.
+
+`--kind systemd-boot` is the other chain (openSUSE): the firmware starts the
+vendor's signed systemd-boot directly, with no shim and no grub.
+  <esp>/EFI/<dir>/systemd-bootx64.efi   vendor-signed, copied byte for byte
+  <esp>/EFI/<dir>/kernels/              kernels and initrds the entries use
+  <esp>/loader/entries/eacnix-generation-N.conf
+systemd-boot reads its entries from the ESP root, so they can't live under
+<dir>; that is also where the bootloader NixOS installs lists them. Booting one
+from there runs the vendor kernel behind the wrong loader, so `next` picks the
+entry through LoaderEntryOneShot and the firmware entry.
 """
 
 import argparse
@@ -21,7 +31,16 @@ import shutil
 import subprocess
 import sys
 
-CHAIN = ("shimx64.efi", "mmx64.efi", "grubx64.efi")
+# What each kind of chain copies from <chain>/<chain-dir>/, and the file the
+# firmware entry points at.
+CHAINS = {
+    "shim-grub": {"files": ("shimx64.efi", "mmx64.efi", "grubx64.efi"), "loader": "shimx64.efi"},
+    "systemd-boot": {"files": ("systemd-bootx64.efi",), "loader": "systemd-bootx64.efi"},
+}
+
+# Entries of the systemd-boot kind share /loader/entries with the main
+# bootloader's. NixOS's installers only touch `nixos*-generation-*.conf`.
+SDBOOT_ENTRY_PREFIX = "eacnix-generation-"
 
 # Headroom for FAT cluster rounding and directory entries.
 SPACE_MARGIN = 1 << 20
@@ -93,10 +112,12 @@ def store_file_name(path):
 
 
 def install(args):
+    sdboot = args.kind == "systemd-boot"
     efi_dir = f"EFI/{args.dir}"
     dest = os.path.join(args.esp, efi_dir)
     kernels = os.path.join(dest, "kernels")
-    entries = os.path.join(dest, "entries")
+    # grub reads its entries from under <dir>; systemd-boot only from the ESP root.
+    entries = os.path.join(args.esp, "loader/entries") if sdboot else os.path.join(dest, "entries")
     for d in (dest, kernels, entries):
         os.makedirs(d, exist_ok=True)
 
@@ -105,7 +126,10 @@ def install(args):
         log(f"no generation of {args.profile} has {args.subpath or 'a kernel'}; nothing to install")
 
     # Plan everything first: what to copy, and the entry each generation gets.
-    copies = [(os.path.join(args.chain, "EFI/fedora", f), os.path.join(dest, f)) for f in CHAIN]
+    copies = [
+        (os.path.join(args.chain, args.chain_dir, f), os.path.join(dest, f))
+        for f in CHAINS[args.kind]["files"]
+    ]
     planned = []
     for number, toplevel in gens:
         files = {}
@@ -117,22 +141,22 @@ def install(args):
             log(f"generation {number}: initrd secrets aren't supported on the eac path")
         with open(os.path.join(toplevel, "kernel-params")) as f:
             params = f.read().strip()
-        planned.append((
-            f"nixos-eac-generation-{number}.conf",
-            f"title NixOS EAC (generation {number})\n"
-            f"version {number}\n"
-            f"linux {files['kernel']}\n"
-            f"initrd {files['initrd']}\n"
-            f"options init={toplevel}/init {params}\n",
-        ))
+        text = f"title NixOS EAC (generation {number})\nversion {number}\n"
+        if sdboot:
+            text += "sort-key eacnix\n"
+        text += f"linux {files['kernel']}\ninitrd {files['initrd']}\noptions init={toplevel}/init {params}\n"
+        planned.append((f"{SDBOOT_ENTRY_PREFIX}{number}.conf" if sdboot else f"nixos-eac-generation-{number}.conf", text))
 
     # Prune before copying, so what this install drops counts as free space.
     # It's only what the install would delete anyway, plus leftovers from an
     # interrupted run. Entries go first, so none ever points at a missing file.
+    # With systemd-boot the entries directory is shared, so only ours are touched.
     wanted_kernels = {os.path.basename(dst) for _, dst in copies if os.path.dirname(dst) == kernels}
     wanted_entries = {entry for entry, _ in planned}
     for d, keep in ((entries, wanted_entries), (kernels, wanted_kernels)):
         for f in os.listdir(d):
+            if d == entries and sdboot and not (f.startswith(SDBOOT_ENTRY_PREFIX) and f.endswith(".conf")):
+                continue
             if f not in keep:
                 os.remove(os.path.join(d, f))
     for f in os.listdir(dest):
@@ -159,19 +183,20 @@ def install(args):
     for entry, text in planned:
         write_if_changed(os.path.join(entries, entry), text)
 
-    # Fedora's grub finds this file through `fw_path` (the directory it was
-    # started from) before its built-in /EFI/fedora prefix. blscfg sorts by
-    # `version`, newest first, and boots the first entry by default. Entries it
-    # generates call `load_video`, which Fedora's own grub.cfg defines.
-    write_if_changed(
-        os.path.join(dest, "grub.cfg"),
-        f"set timeout={args.timeout}\n"
-        f"set blsdir=/{efi_dir}/entries\n"
-        "function load_video {\n"
-        "  insmod all_video\n"
-        "}\n"
-        "blscfg\n",
-    )
+    if not sdboot:
+        # Fedora's grub finds this file through `fw_path` (the directory it was
+        # started from) before its built-in /EFI/fedora prefix. blscfg sorts by
+        # `version`, newest first, and boots the first entry by default. Entries it
+        # generates call `load_video`, which Fedora's own grub.cfg defines.
+        write_if_changed(
+            os.path.join(dest, "grub.cfg"),
+            f"set timeout={args.timeout}\n"
+            f"set blsdir=/{efi_dir}/entries\n"
+            "function load_video {\n"
+            "  insmod all_video\n"
+            "}\n"
+            "blscfg\n",
+        )
 
     hide(args)
     if args.register:
@@ -206,8 +231,8 @@ def hide_systemd_boot_entries(args):
         return
     hidden = 0
     for f in os.listdir(entries):
-        if not f.endswith(".conf"):
-            continue
+        if not f.endswith(".conf") or f.startswith(SDBOOT_ENTRY_PREFIX):
+            continue  # ours (systemd-boot kind) live in this directory too
         path = os.path.join(entries, f)
         with open(path) as fh:
             m = re.search(r"^options\s+init=(\S+)/init\b", fh.read(), re.MULTILINE)
@@ -242,7 +267,7 @@ def register(args, efi_dir):
     with open(f"/sys/class/block/{part}/partition") as f:
         number = f.read().strip()
     disk = os.path.basename(os.path.dirname(os.path.realpath(f"/sys/class/block/{part}")))
-    loader = "\\" + efi_dir.replace("/", "\\") + "\\shimx64.efi"
+    loader = "\\" + efi_dir.replace("/", "\\") + "\\" + CHAINS[args.kind]["loader"]
     efibootmgr("--create-only", "--disk", f"/dev/{disk}", "--part", number,
                "--label", args.label, "--loader", loader)
     log(f"registered firmware entry {args.label!r} -> {loader}")
@@ -308,10 +333,30 @@ def add_to_boot_order(label):
     log(f"appended Boot{num} ({label}) to BootOrder")
 
 
+def newest_sdboot_entry(esp):
+    """Id of the newest eac generation systemd-boot can boot, e.g. eacnix-generation-12.conf."""
+    entries = os.path.join(esp, "loader/entries")
+    found = []
+    for f in os.listdir(entries) if os.path.isdir(entries) else []:
+        m = re.fullmatch(rf"{re.escape(SDBOOT_ENTRY_PREFIX)}(\d+)\.conf", f)
+        if m:
+            found.append((int(m.group(1)), f))
+    return max(found)[1] if found else None
+
+
 def next_boot(args):
     num = find_entry(args.label)
     if num is None:
         sys.exit(f"eacnix-boot: no firmware entry named {args.label!r}; run `eacnix-boot install --register`")
+    if args.kind == "systemd-boot":
+        # The firmware entry starts the vendor's systemd-boot, which would then
+        # boot whatever `default` the ESP's loader.conf names (the normal
+        # system, when the main bootloader is systemd-boot). Name the entry.
+        entry = newest_sdboot_entry(args.esp) if args.esp else None
+        if entry is None:
+            sys.exit("eacnix-boot: no eac boot entry installed on the ESP; run `eacnix-boot install`")
+        subprocess.run(["bootctl", "set-oneshot", entry], check=True)
+        log(f"one-shot entry: {entry}")
     efibootmgr("--bootnext", num)
     log(f"next boot: Boot{num} ({args.label})")
 
@@ -332,6 +377,8 @@ def main():
     i = sub.add_parser("install", help="sync the vendor boot path on the ESP")
     i.add_argument("--esp", required=True)
     i.add_argument("--chain", required=True, help="store path of the vendor boot chain")
+    i.add_argument("--chain-dir", default="EFI/fedora", help="directory of the chain's files inside --chain")
+    i.add_argument("--kind", choices=sorted(CHAINS), default="shim-grub", help="the vendor's boot chain")
     i.add_argument("--dir", default="eacnix", help="directory under <esp>/EFI")
     i.add_argument("--generations", type=int, default=3)
     i.add_argument("--timeout", type=int, default=3)
@@ -349,6 +396,8 @@ def main():
 
     n = sub.add_parser("next", help="boot the eac entry once, on the next boot")
     n.add_argument("--label", default="NixOS EAC")
+    n.add_argument("--kind", choices=sorted(CHAINS), default="shim-grub", help="the vendor's boot chain")
+    n.add_argument("--esp", help="the ESP's mount point (needed by --kind systemd-boot)")
     n.set_defaults(func=next_boot)
 
     args = p.parse_args()

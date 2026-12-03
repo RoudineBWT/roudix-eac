@@ -39,13 +39,20 @@
           fedora-boot-chain
           bazzite-kernel
           bazzite-lts-kernel
+          opensuse-kernel
+          opensuse-boot-chain
           eacnix-boot
           eacnix-check
           ;
       };
       # A package set, not a derivation, so it can't live in `packages`.
       legacyPackages.${system} = {
-        inherit (eacnixPkgs) linuxPackages-fedora linuxPackages-bazzite linuxPackages-bazzite-lts;
+        inherit (eacnixPkgs)
+          linuxPackages-fedora
+          linuxPackages-bazzite
+          linuxPackages-bazzite-lts
+          linuxPackages-opensuse
+          ;
       };
 
       checks.${system} = {
@@ -60,6 +67,9 @@
             suffix = "bazzite-lts";
           }
         );
+        # Needs pkgs/opensuse/kernel-modules.list to be current (see sources.nix).
+        kernel-vm-opensuse = pkgs.testers.runNixOSTest (import ./tests/kernel-vm.nix { vendor = "opensuse"; });
+        secure-boot-vm-opensuse = pkgs.testers.runNixOSTest (import ./tests/secure-boot-vm-opensuse.nix { });
         secure-boot-vm-fedora = pkgs.testers.runNixOSTest (
           import ./tests/secure-boot-vm.nix { vendor = "fedora"; }
         );
@@ -96,6 +106,7 @@
               eacnixPkgs.linuxPackages-fedora
               eacnixPkgs.linuxPackages-bazzite
               eacnixPkgs.linuxPackages-bazzite-lts
+              eacnixPkgs.linuxPackages-opensuse
             ]
         );
       };
