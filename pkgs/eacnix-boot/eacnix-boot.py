@@ -163,6 +163,25 @@ def install(args):
         if f.endswith(".tmp"):
             os.remove(os.path.join(dest, f))
 
+    # A vendor switch (shim-grub <-> systemd-boot) leaves the other chain's files
+    # behind: its loader would still be bootable from the firmware entry, and its
+    # entries would still show up. Only files this tool writes are removed.
+    mine = set(CHAINS[args.kind]["files"])
+    for chain in CHAINS.values():
+        for f in chain["files"]:
+            if f not in mine and os.path.exists(os.path.join(dest, f)):
+                os.remove(os.path.join(dest, f))
+                log(f"removed {f}, left by another vendor's chain")
+    if sdboot:
+        shutil.rmtree(os.path.join(dest, "entries"), ignore_errors=True)
+        if os.path.exists(os.path.join(dest, "grub.cfg")):
+            os.remove(os.path.join(dest, "grub.cfg"))
+    else:
+        shared = os.path.join(args.esp, "loader/entries")
+        for f in os.listdir(shared) if os.path.isdir(shared) else []:
+            if f.startswith(SDBOOT_ENTRY_PREFIX) and f.endswith(".conf"):
+                os.remove(os.path.join(shared, f))
+
     # Check the space up front, so a full ESP fails before anything is written.
     # Duplicates (generations sharing a kernel) are counted once.
     pending = {dst: src for src, dst in copies if not up_to_date(src, dst)}
@@ -255,10 +274,30 @@ def find_entry(label):
     return None
 
 
+def entry_loader(num):
+    """The loader path (e.g. \\EFI\\eacnix\\shimx64.efi) Boot<num> starts, or None if efibootmgr doesn't show one."""
+    for line in efibootmgr("--verbose").splitlines():
+        if re.match(rf"^Boot{num}\*? ", line, re.IGNORECASE):
+            m = re.search(r"File\(([^)]*)\)", line)
+            return m.group(1) if m else None
+    return None
+
+
 def register(args, efi_dir):
-    """Create the firmware entry once. BootOrder is left to the user."""
-    if find_entry(args.label):
-        return
+    """Create the firmware entry once. BootOrder is left to the user.
+
+    An entry that already exists but starts another chain's loader (the vendor
+    changed, say Bazzite's shim -> openSUSE's systemd-boot) is recreated:
+    otherwise `next` would keep booting the old chain.
+    """
+    loader = "\\" + efi_dir.replace("/", "\\") + "\\" + CHAINS[args.kind]["loader"]
+    num = find_entry(args.label)
+    if num is not None:
+        current = entry_loader(num)
+        if current is None or current.lower() == loader.lower():
+            return
+        efibootmgr("--delete-bootnum", "--bootnum", num)
+        log(f"firmware entry {args.label!r} started {current}, not {loader}: recreating it")
     source = subprocess.run(
         ["findmnt", "--noheadings", "--output", "SOURCE", "--target", args.esp],
         check=True, capture_output=True, text=True,
@@ -267,7 +306,6 @@ def register(args, efi_dir):
     with open(f"/sys/class/block/{part}/partition") as f:
         number = f.read().strip()
     disk = os.path.basename(os.path.dirname(os.path.realpath(f"/sys/class/block/{part}")))
-    loader = "\\" + efi_dir.replace("/", "\\") + "\\" + CHAINS[args.kind]["loader"]
     efibootmgr("--create-only", "--disk", f"/dev/{disk}", "--part", number,
                "--label", args.label, "--loader", loader)
     log(f"registered firmware entry {args.label!r} -> {loader}")
