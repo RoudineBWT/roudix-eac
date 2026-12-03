@@ -33,6 +33,7 @@ jobs:
           - fedora-kernel
           - bazzite-kernel
           - bazzite-lts-kernel
+          - opensuse-kernel
 
     steps:
       - name: Checkout

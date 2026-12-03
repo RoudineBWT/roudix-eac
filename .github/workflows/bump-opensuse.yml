@@ -1,0 +1,140 @@
+name: "⬆️ Bump openSUSE pins"
+
+# Weekly: look for a newer openSUSE Tumbleweed snapshot (one that is also kept
+# under /history, where the pins are fetched from first). The kernel, the KMPs,
+# systemd-boot and shim all come from ONE snapshot, because a KMP is built for
+# one exact kernel release, so the whole of pkgs/opensuse/sources.nix is
+# repinned to it (scripts/bump_opensuse.py, which runs pkgs/opensuse/update.py).
+# The workflow then refreshes the vendored kernel config and module list, builds
+# the kernel, its KMPs and the boot chain, runs the openSUSE VM checks and
+# commits the bump straight to the default branch. If the build or the checks
+# failed, the commit says so and an issue is opened. A snapshot that can't be
+# pinned automatically (typically a KMP not rebuilt for the new kernel yet)
+# becomes an issue with the reason.
+#
+# Needs: no branch protection blocking pushes from github-actions on the
+# default branch.
+
+on:
+  schedule:
+    - cron: "57 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      snapshot:
+        description: "Pin this Tumbleweed snapshot (YYYYMMDD) instead of the newest; may go backwards"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: bump-opensuse
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Before the script: update.py needs rpm2cpio, cpio and zstd, and `nix store prefetch-file`.
+      - name: Install Nix
+        uses: DeterminateSystems/determinate-nix-action@v3
+
+      - name: Look for a newer Tumbleweed snapshot
+        id: bump
+        env:
+          SNAPSHOT: ${{ inputs.snapshot }}
+        run: |
+          nix shell nixpkgs#python3 nixpkgs#rpm nixpkgs#cpio nixpkgs#zstd -c \
+            python3 scripts/bump_opensuse.py ${SNAPSHOT:+--snapshot "$SNAPSHOT"}
+
+      - name: Open an issue for what needs a person
+        if: steps.bump.outputs.todo == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ steps.bump.outputs.todo_title }}
+        run: |
+          gh label create bump --color FBCA04 --description "Vendor kernel bump needed" 2>/dev/null || true
+          n=$(gh issue list --state all --label bump --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then
+            echo "Issue #$n already covers this snapshot."
+          else
+            gh issue create --title "$TITLE" --label bump --body-file opensuse-todo.md
+          fi
+
+      - name: Free disk space
+        if: steps.bump.outputs.changed == 'true'
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          sudo docker image prune -af || true
+          df -h /
+
+      # update.py already wrote kernel-config; this rewrites it from the unpacked
+      # kernel and adds kernel-modules.list (which needs the kernel unpacked by Nix).
+      - name: Refresh the vendored kernel config
+        if: steps.bump.outputs.changed == 'true'
+        run: |
+          nix build -L .#opensuse-kernel.vendored -o vendored
+          cp -L --no-preserve=mode vendored/* pkgs/opensuse/
+          rm vendored
+
+      - name: Build the kernel, its KMPs and the boot chain
+        id: build
+        if: steps.bump.outputs.changed == 'true'
+        continue-on-error: true
+        run: nix build -L --no-link .#opensuse-kernel .#opensuse-kmps .#opensuse-boot-chain
+
+      - name: Enable KVM (for the VM tests)
+        if: steps.bump.outputs.changed == 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Only the openSUSE tests: the other vendors' pins didn't move.
+      - name: Flake checks
+        id: check
+        if: steps.bump.outputs.changed == 'true'
+        continue-on-error: true
+        run: |
+          nix flake check --no-build -L
+          nix build -L --no-link \
+            .#checks.x86_64-linux.kernel-vm-opensuse \
+            .#checks.x86_64-linux.secure-boot-vm-opensuse
+
+      - name: Commit the bump to the default branch
+        if: steps.bump.outputs.changed == 'true'
+        env:
+          TITLE: ${{ steps.bump.outputs.title }}
+          BUILD: ${{ steps.build.outcome }}
+          CHECK: ${{ steps.check.outcome }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          git config user.name "eacnix pins bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A pkgs/opensuse
+          if [ "$BUILD" != "success" ]; then
+            printf '\n**The kernel build failed** when this bump was made, see the workflow run.\n' >> bump-summary.md
+          fi
+          if [ "$CHECK" != "success" ]; then
+            printf '\n**The flake checks failed** when this bump was made, see the workflow run.\n' >> bump-summary.md
+          fi
+          git commit -m "$TITLE" -m "$(cat bump-summary.md)"
+          git pull --rebase origin "$BASE"
+          git push origin "HEAD:$BASE"
+
+      - name: Open an issue when the build or the checks failed
+        if: steps.bump.outputs.changed == 'true' && (steps.build.outcome != 'success' || steps.check.outcome != 'success')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ steps.bump.outputs.title }}
+        run: |
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh label create bump --color FBCA04 --description "Vendor kernel bump needed" 2>/dev/null || true
+          gh issue create --label bump \
+            --title "Build or checks failed after bump: $TITLE" \
+            --body "The bump was committed to the default branch, but the kernel build or the openSUSE checks failed: $run_url. Fix or revert the commit."

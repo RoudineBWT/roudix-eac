@@ -13,6 +13,7 @@ sys.path.insert(0, str(HERE))
 
 import bump_bazzite  # noqa: E402
 import bump_fedora  # noqa: E402
+import bump_opensuse  # noqa: E402
 import pinlib  # noqa: E402
 import watch_bazzite  # noqa: E402
 
@@ -20,6 +21,7 @@ wb = watch_bazzite
 
 FEDORA = (HERE / "fixtures/fedora-sources.nix").read_text()
 BAZZITE = (HERE / "fixtures/bazzite-sources.nix").read_text()
+OPENSUSE = (HERE / "fixtures/opensuse-sources.nix").read_text()
 
 
 class Basics(unittest.TestCase):
@@ -276,6 +278,112 @@ class BumpBazziteFlow(unittest.TestCase):
                 bump_bazzite.main()
         self.assertEqual(self.src.read_text(), BAZZITE)
         self.assertIn("userspace hashes", (Path(self.tmp) / "bazzite-todo.md").read_text())
+
+
+class BumpOpensuseFlow(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.dir = Path(self.tmp) / "pkgs/opensuse"
+        self.dir.mkdir(parents=True)
+        self.src = self.dir / "sources.nix"
+        self.src.write_text(OPENSUSE)
+        (self.dir / "kernel-config").write_text("CONFIG_OLD=y\n")
+        self.out = Path(self.tmp) / "github_output"
+        self.out.write_text("")
+        patcher = mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(self.out)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.old_cwd = os.getcwd()
+        os.chdir(self.tmp)
+        self.addCleanup(os.chdir, self.old_cwd)
+        self.calls = []
+
+    def run_main(self, newest, update, *argv):
+        def fake_update(snapshot, no_nvidia):
+            self.calls.append((snapshot, no_nvidia))
+            return update(snapshot)
+
+        with mock.patch.object(bump_opensuse, "latest_snapshot", lambda: newest), \
+             mock.patch.object(bump_opensuse, "run_update", fake_update), \
+             mock.patch.object(sys, "argv", ["bump", "--sources", str(self.src), *argv]):
+            return bump_opensuse.main()
+
+    def ok(self, edit):
+        """An update.py that succeeds, rewriting sources.nix with `edit` and the kernel config."""
+        def update(snapshot):
+            text = OPENSUSE.replace('snapshot = "20261130";', f'snapshot = "{snapshot}";')
+            self.src.write_text(edit(text))
+            (self.dir / "kernel-config").write_text("CONFIG_NEW=y\n")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+        return update
+
+    def test_current_changes_nothing(self):
+        self.assertEqual(self.run_main("20261130", self.ok(lambda t: t)), 0)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.out.read_text().strip(), "changed=false\ntodo=false")
+
+    def test_never_downgrades(self):
+        self.run_main("20261101", self.ok(lambda t: t))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.src.read_text(), OPENSUSE)
+
+    def test_new_kernel_is_pinned(self):
+        edit = lambda t: t.replace("7.3.6-2-default", "7.3.7-1-default")
+        self.run_main("20261207", self.ok(edit))
+        new = self.src.read_text()
+        self.assertEqual(pinlib.get_field(new, [], "snapshot"), "20261207")
+        self.assertEqual(pinlib.get_field(new, ["kernel"], "modDirVersion"), "7.3.7-1-default")
+        self.assertEqual((self.dir / "kernel-config").read_text(), "CONFIG_NEW=y\n")
+        self.assertIn("opensuse: kernel 7.3.7-1-default (snapshot 20261207)", self.out.read_text())
+        summary = Path("bump-summary.md").read_text()
+        self.assertIn("| kernel | `7.3.6-2-default` | `7.3.7-1-default` |", summary)
+        self.assertIn("| snapshot | `20261130` | `20261207` |", summary)
+
+    def test_nvidia_stays_unpinned(self):
+        self.run_main("20261207", self.ok(lambda t: t.replace("262.2", "262.3")))
+        self.assertEqual(self.calls, [("20261207", True)])
+
+    def test_same_packages_in_a_newer_snapshot_changes_nothing(self):
+        self.run_main("20261207", self.ok(lambda t: t))
+        self.assertEqual(self.src.read_text(), OPENSUSE)
+        self.assertEqual((self.dir / "kernel-config").read_text(), "CONFIG_OLD=y\n")
+        self.assertFalse(Path("bump-summary.md").exists())
+        self.assertEqual(self.out.read_text().strip(), "changed=false\ntodo=false")
+
+    def test_unpinnable_snapshot_goes_to_todo(self):
+        def update(snapshot):
+            self.src.write_text("half written")
+            return mock.Mock(returncode=1, stdout="", stderr="bcachefs-kmp-default: expected exactly one match, found []\n")
+        self.run_main("20261207", update)
+        self.assertEqual(self.src.read_text(), OPENSUSE)
+        self.assertEqual((self.dir / "kernel-config").read_text(), "CONFIG_OLD=y\n")
+        self.assertIn("bcachefs-kmp-default", Path("opensuse-todo.md").read_text())
+        self.assertIn("todo_title=opensuse: manual bump needed (snapshot 20261207)", self.out.read_text())
+
+    def test_explicit_snapshot_may_go_backwards(self):
+        self.run_main("20261207", self.ok(lambda t: t.replace("262.2", "262.1")), "--snapshot", "20261120")
+        self.assertEqual(self.calls, [("20261120", True)])
+        self.assertEqual(pinlib.get_field(self.src.read_text(), [], "snapshot"), "20261120")
+
+    def test_dry_run_writes_nothing(self):
+        self.run_main("20261207", self.ok(lambda t: t), "--dry-run")
+        self.assertEqual(self.calls, [])
+
+    def test_reads_the_pins(self):
+        self.assertEqual(
+            bump_opensuse.pins(OPENSUSE),
+            {"kernel": "7.3.6-2-default", "systemd-boot": "262.2", "bcachefs": "1.39.7", "v4l2loopback": "0.15.4"},
+        )
+
+    def test_live_snapshot_from_media_file(self):
+        with mock.patch.object(bump_opensuse, "http_get", lambda url: b"openSUSE\nopenSUSE-20261203-0\n1\n"):
+            self.assertEqual(bump_opensuse.live_snapshot(), "20261203")
+
+    def test_latest_snapshot_skips_days_missing_from_history(self):
+        with mock.patch.object(bump_opensuse, "live_snapshot", lambda: "20261203"), \
+             mock.patch.object(bump_opensuse, "in_history", lambda s: s <= "20261201"):
+            self.assertEqual(bump_opensuse.latest_snapshot(), "20261201")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
 name: "📌 Check pins"
 
 # Weekly: make sure every pinned artifact (Fedora's Koji RPMs, Universal Blue's
-# ghcr.io layers) can still be fetched. ghcr.io prunes old akmods tags after a
-# few months; a pin that went stale is found here, not by a user's rebuild.
+# ghcr.io layers, openSUSE's Tumbleweed RPMs) can still be fetched. ghcr.io prunes old akmods tags after a
+# few months and Tumbleweed's dated snapshots rotate too; a pin that went stale
+# is found here, not by a user's rebuild.
 # Also runs on pull requests that touch the pins or the scripts.
 
 on:
@@ -45,6 +46,9 @@ jobs:
             .#fedora-boot-chain \
             .#bazzite-kernel \
             .#bazzite-lts-kernel \
+            .#opensuse-kernel \
+            .#opensuse-kmps \
+            .#opensuse-boot-chain \
             .#eacnix-boot \
             .#eacnix-check
 
@@ -55,7 +59,7 @@ jobs:
         run: |
           title="Pinned artifacts can no longer be fetched"
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          body="The weekly pin check failed: at least one pinned Fedora/Bazzite artifact can't be fetched or unpacked any more (see the log: $run_url). Bump the vendor's pins, see docs/automation.md."
+          body="The weekly pin check failed: at least one pinned Fedora/Bazzite/openSUSE artifact can't be fetched or unpacked any more (see the log: $run_url). Bump the vendor's pins, see docs/automation.md."
           gh label create pins --color BFD4F2 --description "Pinned vendor artifacts" 2>/dev/null || true
           n=$(gh issue list --state open --label pins --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
           if [ -n "$n" ]; then

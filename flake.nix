@@ -44,6 +44,9 @@
           eacnix-boot
           eacnix-check
           ;
+        # openSUSE's signed KMPs (bcachefs, v4l2loopback, ...) in one derivation,
+        # so the pin check can fetch them all.
+        opensuse-kmps = pkgs.linkFarmFromDrvs "opensuse-kmps" (pkgs.lib.attrValues eacnixPkgs.opensuse-kmps);
       };
       # A package set, not a derivation, so it can't live in `packages`.
       legacyPackages.${system} = {
