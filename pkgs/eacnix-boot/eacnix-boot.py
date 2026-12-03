@@ -275,10 +275,14 @@ def find_entry(label):
 
 
 def entry_loader(num):
-    """The loader path (e.g. \\EFI\\eacnix\\shimx64.efi) Boot<num> starts, or None if efibootmgr doesn't show one."""
+    """The loader path (e.g. \\EFI\\eacnix\\shimx64.efi) Boot<num> starts, or None if efibootmgr doesn't show one.
+
+    efibootmgr prints it either as `.../File(\\EFI\\x\\y.efi)` or, in newer
+    versions, as `HD(...)/\\EFI\\x\\y.efi`.
+    """
     for line in efibootmgr("--verbose").splitlines():
         if re.match(rf"^Boot{num}\*? ", line, re.IGNORECASE):
-            m = re.search(r"File\(([^)]*)\)", line)
+            m = re.search(r"File\(([^)]*)\)", line) or re.search(r"\)/(\\\S*)", line)
             return m.group(1) if m else None
     return None
 
@@ -294,7 +298,10 @@ def register(args, efi_dir):
     num = find_entry(args.label)
     if num is not None:
         current = entry_loader(num)
-        if current is None or current.lower() == loader.lower():
+        if current is None:
+            log(f"can't tell which loader firmware entry {args.label!r} starts; leaving it as it is")
+            return
+        if current.lower() == loader.lower():
             return
         efibootmgr("--delete-bootnum", "--bootnum", num)
         log(f"firmware entry {args.label!r} started {current}, not {loader}: recreating it")

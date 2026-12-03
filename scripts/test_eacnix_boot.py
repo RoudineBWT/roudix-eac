@@ -18,22 +18,24 @@ SHIM = r"\EFI\eacnix\shimx64.efi"
 SDBOOT = r"\EFI\eacnix\systemd-bootx64.efi"
 
 
-def listing(loader):
+def listing(loader, new_format=False):
+    """`efibootmgr -v`: `.../File(path)` in older versions, `.../path` in newer ones."""
+    where = f"/{loader}" if new_format else f"/File({loader})"
     return (
         "BootCurrent: 0001\nBootOrder: 0001,0003\n"
         "Boot0001* Limine\tHD(1,GPT,aa,0x800,0x100000)/File(\\EFI\\limine\\BOOTX64.EFI)\n"
-        f"Boot0003* NixOS EAC\tHD(1,GPT,aa,0x800,0x100000)/File({loader})\n"
+        f"Boot0003* NixOS EAC\tHD(1,GPT,aa,0x800,0x100000){where}\n"
     )
 
 
 class FirmwareEntry(unittest.TestCase):
-    def run_register(self, existing_loader, kind):
+    def run_register(self, existing_loader, kind, new_format=False):
         calls = []
 
         def fake_efibootmgr(*argv):
             calls.append(argv)
             if argv in ((), ("--verbose",)):
-                return listing(existing_loader) if existing_loader else "BootOrder: 0001\n"
+                return listing(existing_loader, new_format) if existing_loader else "BootOrder: 0001\n"
             return ""
 
         args = Namespace(label="NixOS EAC", kind=kind, esp="/boot")
@@ -48,6 +50,18 @@ class FirmwareEntry(unittest.TestCase):
         with mock.patch.object(eb, "efibootmgr", lambda *a: listing(SHIM)):
             self.assertEqual(eb.entry_loader("0003"), SHIM)
             self.assertIsNone(eb.entry_loader("0009"))
+
+    def test_reads_the_loader_in_newer_efibootmgr_format(self):
+        with mock.patch.object(eb, "efibootmgr", lambda *a: listing(SHIM, new_format=True)):
+            self.assertEqual(eb.entry_loader("0003"), SHIM)
+
+    def test_vendor_switch_recreates_the_entry_in_newer_format(self):
+        calls = self.run_register(SHIM, "systemd-boot", new_format=True)
+        self.assertIn(("--delete-bootnum", "--bootnum", "0003"), calls)
+
+    def test_unreadable_entry_is_left_alone(self):
+        with mock.patch.object(eb, "efibootmgr", lambda *a: "Boot0003* NixOS EAC\tVenHw(xx)\n"):
+            self.assertIsNone(eb.entry_loader("0003"))
 
     def test_same_loader_is_left_alone(self):
         calls = self.run_register(SHIM, "shim-grub")
