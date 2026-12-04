@@ -23,8 +23,8 @@ stdenvNoCC.mkDerivation {
   pname = "cachyos-boot-chain";
   version = "systemd-boot-${sources.systemd-boot.version}";
 
-  bootPkg = fetchurl { inherit (sources.systemd-boot) url hash; };
-  keyPkg = fetchurl { inherit (sources.signing-key) url hash; };
+  bootPkg = import ./fetch-pkg.nix fetchurl sources.systemd-boot;
+  keyPkg = import ./fetch-pkg.nix fetchurl sources.signing-key;
   nativeBuildInputs = [
     zstd
     sbsigntool

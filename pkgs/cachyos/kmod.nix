@@ -30,7 +30,7 @@ in
 
 stdenvNoCC.mkDerivation {
   inherit pname version;
-  src = fetchurl { inherit url hash; };
+  src = import ./fetch-pkg.nix fetchurl { inherit url hash; };
   nativeBuildInputs = [
     zstd
     xz

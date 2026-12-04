@@ -38,8 +38,8 @@ callPackage ../vendor-kernel.nix {
   unpacked = stdenvNoCC.mkDerivation {
     pname = "linux-cachyos-eac-pkg";
     inherit version;
-    pkg = fetchurl { inherit (sources.kernel.pkg) url hash; };
-    headers = fetchurl { inherit (sources.kernel.headers) url hash; };
+    kernelPkgFile = import ./fetch-pkg.nix fetchurl sources.kernel.pkg;
+    headersPkgFile = import ./fetch-pkg.nix fetchurl sources.kernel.headers;
     nativeBuildInputs = [
       zstd
       xz
@@ -50,7 +50,7 @@ callPackage ../vendor-kernel.nix {
 
     installPhase = ''
       ${unpack}
-      cachyos_extract $pkg
+      cachyos_extract $kernelPkgFile
       m=usr/lib/modules/${modDirVersion}
       test -f $m/vmlinuz || { echo "vmlinuz missing from the linux-cachyos-eac package (modDirVersion ${modDirVersion})" >&2; find usr/lib/modules -maxdepth 2 >&2; exit 1; }
 
@@ -65,7 +65,7 @@ callPackage ../vendor-kernel.nix {
       test "$(sbverify --list $out/vmlinuz | grep -c '^signature [0-9]')" = 1
 
       # The kernel's own config is only in the headers package.
-      cachyos_extract $headers $m/build/.config
+      cachyos_extract $headersPkgFile $m/build/.config
       cp $m/build/.config $out/config
 
       bad=0
