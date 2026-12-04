@@ -459,6 +459,10 @@ in
             bootChain
             dbCerts
             ;
+          # Every vendor's CA (DER), not only the selected one: lets a distro
+          # put both in the firmware db so switching vendor needs no re-enrolling.
+          # Lazy: a vendor's boot chain is only fetched if this is read.
+          vendorCaCerts = lib.mapAttrs (_: v: builtins.head v.dbCerts) eacnixPkgs.vendors;
           inherit
             eacnix-boot
             eacnix-check
