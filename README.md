@@ -132,10 +132,10 @@ GitHub Actions keeps them fresh; see [docs/automation.md](docs/automation.md).
 
 | Workflow | What it does |
 |---|---|
-| `bump-opensuse.yml` | Weekly: newest Tumbleweed snapshot, repinned as a whole, then the kernel, KMPs and boot chain are built and the openSUSE VM checks run. |
-| `bump-cachyos.yml` | Weekly: newest `linux-cachyos-eac` from CachyOS's package database, repinned as a whole, then the kernel, modules and boot chain are built and the CachyOS VM checks run. |
-| `update-flake-lock.yml` | Weekly: `nix flake update` and the flake checks. |
-| `check-pins.yml` | Weekly and on PRs touching `pkgs/` or `scripts/`: the script tests, then every pinned artifact is fetched and unpacked. |
+| `bump-opensuse.yml` | Mon, Wed, Fri: newest Tumbleweed snapshot, repinned as a whole, then the kernel, KMPs and boot chain are built and the openSUSE VM checks run. |
+| `bump-cachyos.yml` | Mon, Wed, Fri: newest `linux-cachyos-eac` from CachyOS's package database, repinned as a whole, then the kernel, modules and boot chain are built and the CachyOS VM checks run. |
+| `update-flake-lock.yml` | Mon, Wed, Fri, after the bumps: `nix flake update` and the flake checks. |
+| `check-pins.yml` | Mon, Wed, Fri and on PRs touching `pkgs/` or `scripts/`: the script tests, then every pinned artifact is fetched and unpacked. |
 | `build-kernels.yml` | On pushes and PRs touching the flake or `pkgs/`: builds every kernel. |
 
 The bump workflows commit straight to the default branch, and say in the commit

@@ -1,6 +1,6 @@
 name: "⬆️ Bump CachyOS pins"
 
-# Weekly: look for a newer linux-cachyos-eac in CachyOS's package database.
+# Every 2-3 days (Mon, Wed, Fri): look for a newer linux-cachyos-eac in CachyOS's package database.
 # CachyOS is a rolling repo and drops old package files from its mirror, so the
 # pins have to follow it. The kernel, its headers, the NVIDIA/ZFS/r8125 modules,
 # systemd-boot and the signing key are repinned together
@@ -16,7 +16,7 @@ name: "⬆️ Bump CachyOS pins"
 
 on:
   schedule:
-    - cron: "27 6 * * 1"
+    - cron: "27 6 * * 1,3,5"
   workflow_dispatch:
 
 permissions:

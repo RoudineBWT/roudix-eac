@@ -1,6 +1,6 @@
 name: "📌 Check pins"
 
-# Weekly: make sure every pinned artifact (openSUSE's Tumbleweed RPMs,
+# Every 2-3 days (Mon, Wed, Fri): make sure every pinned artifact (openSUSE's Tumbleweed RPMs,
 # CachyOS's packages) can still be fetched. Tumbleweed's dated snapshots rotate
 # and CachyOS's rolling mirror drops old package files; a pin that went stale
 # is found here, not by a user's rebuild.
@@ -8,7 +8,7 @@ name: "📌 Check pins"
 
 on:
   schedule:
-    - cron: "17 5 * * 1"
+    - cron: "17 5 * * 1,3,5"
   workflow_dispatch:
   pull_request:
     paths:
@@ -58,7 +58,7 @@ jobs:
         run: |
           title="Pinned artifacts can no longer be fetched"
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          body="The weekly pin check failed: at least one pinned openSUSE/CachyOS artifact can't be fetched or unpacked any more (see the log: $run_url). Bump the vendor's pins, see docs/automation.md."
+          body="The scheduled pin check failed: at least one pinned openSUSE/CachyOS artifact can't be fetched or unpacked any more (see the log: $run_url). Bump the vendor's pins, see docs/automation.md."
           gh label create pins --color BFD4F2 --description "Pinned vendor artifacts" 2>/dev/null || true
           n=$(gh issue list --state open --label pins --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
           if [ -n "$n" ]; then

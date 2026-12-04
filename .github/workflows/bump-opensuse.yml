@@ -1,6 +1,6 @@
 name: "⬆️ Bump openSUSE pins"
 
-# Weekly: look for a newer openSUSE Tumbleweed snapshot (one that is also kept
+# Every 2-3 days (Mon, Wed, Fri): look for a newer openSUSE Tumbleweed snapshot (one that is also kept
 # under /history, where the pins are fetched from first). The kernel, the KMPs,
 # systemd-boot and shim all come from ONE snapshot, because a KMP is built for
 # one exact kernel release, so the whole of pkgs/opensuse/sources.nix is
@@ -17,7 +17,7 @@ name: "⬆️ Bump openSUSE pins"
 
 on:
   schedule:
-    - cron: "57 5 * * 1"
+    - cron: "57 5 * * 1,3,5"
   workflow_dispatch:
     inputs:
       snapshot:

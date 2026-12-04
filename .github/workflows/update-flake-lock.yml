@@ -1,6 +1,6 @@
 name: "🔒 Update flake.lock"
 
-# Weekly: `nix flake update`, run the flake checks and commit flake.lock
+# Every 2-3 days (Mon, Wed, Fri), after the bumps and the pin check: `nix flake update`, run the flake checks and commit flake.lock
 # straight to the default branch. If the checks failed, the commit says so and
 # an issue is opened.
 #
@@ -9,7 +9,7 @@ name: "🔒 Update flake.lock"
 
 on:
   schedule:
-    - cron: "0 4 * * 0"
+    - cron: "0 10 * * 1,3,5"
   workflow_dispatch:
 
 permissions:
