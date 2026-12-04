@@ -95,7 +95,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # Only the openSUSE tests: the other vendors' pins didn't move.
+      # Only the openSUSE tests: CachyOS's pins didn't move.
       - name: Flake checks
         id: check
         if: steps.bump.outputs.changed == 'true'

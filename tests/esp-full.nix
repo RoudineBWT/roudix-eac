@@ -1,7 +1,7 @@
 # eacnix-boot on an ESP that runs out of space. Fake generations with
 # random-filled kernels and initrds fill a small FAT image on purpose.
 #
-# Fedora's shim + MokManager + grub (Bazzite uses the same) take ~6 MiB, so
+# openSUSE's systemd-boot is a few hundred KiB, and the image is sized so that
 # after generation 1 (4 MiB kernel + 4 MiB initrd) about 10 MiB is free:
 #   - generation 2 (same kernel, 11 MiB initrd) doesn't fit next to
 #     generation 1: the install must fail before writing anything;
@@ -27,8 +27,9 @@ in
   testScript = ''
     import re
 
-    chain = "${eacnixPkgs.fedora-boot-chain}"
+    chain = "${eacnixPkgs.opensuse-boot-chain}"
     dest = "/esp/EFI/eacnix"
+    entries_dir = "/esp/loader/entries"
 
     def generation(n, kernel, kernel_mib, initrd, initrd_mib):
         system = f"/tmp/store/gen{n}-system"
@@ -44,7 +45,8 @@ in
 
     def install(generations):
         return (
-            f"eacnix-boot install --esp /esp --chain {chain} --profile /tmp/profiles/system"
+            f"eacnix-boot install --esp /esp --chain {chain} --chain-dir EFI/opensuse --kind systemd-boot"
+            f" --profile /tmp/profiles/system"
             f" --subpath ''' --generations {generations} 2>&1"
         )
 
@@ -53,7 +55,7 @@ in
 
     def menu():
         """Generations the BLS entries list, and every file they point at."""
-        entries = machine.succeed(f"cat {dest}/entries/*.conf 2>/dev/null || true")
+        entries = machine.succeed(f"cat {entries_dir}/eacnix-generation-*.conf 2>/dev/null || true")
         gens = re.findall(r"^version (\d+)$", entries, re.M)
         files = re.findall(r"^(?:linux|initrd) (\S+)$", entries, re.M)
         return sorted(int(g) for g in gens), files
@@ -66,7 +68,7 @@ in
 
     machine.wait_for_unit("multi-user.target")
     machine.succeed(
-        "truncate -s 24M /tmp/esp.img",
+        "truncate -s 18M /tmp/esp.img",
         "mkfs.vfat /tmp/esp.img",
         "mkdir /esp",
         "mount -o loop /tmp/esp.img /esp",
@@ -89,7 +91,7 @@ in
         machine.fail(f"find {dest} -name '*.tmp' | grep .")
 
     with subtest("leftovers from an interrupted run are removed"):
-        machine.succeed(f"echo partial > {dest}/kernels/i2-initrd.tmp", f"echo partial > {dest}/grubx64.efi.tmp")
+        machine.succeed(f"echo partial > {dest}/kernels/i2-initrd.tmp", f"echo partial > {dest}/systemd-bootx64.efi.tmp")
 
     with subtest("with --generations 1, generation 1 is pruned first and generation 2 fits"):
         machine.succeed(install(1))
@@ -97,7 +99,7 @@ in
         kernels = machine.succeed(f"ls {dest}/kernels").split()
         assert kernels == ["i2-initrd", "k1-bzImage"], kernels
         machine.fail(f"find {dest} -name '*.tmp' | grep .")
-        machine.succeed(f"grep -q 'blsdir=/EFI/eacnix/entries' {dest}/grub.cfg")
+        machine.succeed(f"test -s {dest}/systemd-bootx64.efi")
 
     with subtest("generation 3 doesn't fit even after pruning: the menu points at nothing missing"):
         generation(3, "k3", 20, "i2", 11)

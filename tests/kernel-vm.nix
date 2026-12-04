@@ -3,8 +3,6 @@
 # own, so loading modules here proves their signatures survived packaging.
 {
   vendor,
-  # Bazzite's kernel flavour (`eacnix.bazzite.kernel`), and the test's suffix.
-  bazziteKernel ? "ogc",
   suffix ? vendor,
 }:
 { pkgs, ... }:
@@ -23,9 +21,8 @@
       eacnix = {
         enable = true;
         inherit vendor;
-        bazzite.kernel = bazziteKernel;
         mode = "system";
-        # Direct kernel boot, no bootloader: tests/secure-boot-vm.nix covers the ESP.
+        # Direct kernel boot, no bootloader: tests/secure-boot-vm-*.nix cover the ESP.
         boot.install = false;
       };
       environment.systemPackages = [
@@ -71,7 +68,7 @@
           machine.succeed("test -s /sys/kernel/sched_ext/root/ops")
 
       with subtest("a module with its signature stripped is refused"):
-          # Fedora compresses modules with xz; Bazzite doesn't.
+          # openSUSE and CachyOS compress modules with zstd (or xz).
           machine.succeed(
               "m=$(modinfo -n dummy); case $m in *.xz) xz -dc $m;; *.zst) zstd -dc $m;; *) cat $m;; esac > /tmp/dummy.ko",
               "python3 -c \"import struct; d=open('/tmp/dummy.ko','rb').read()[:-28];"

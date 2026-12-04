@@ -6,5 +6,5 @@ inspect/
 __pycache__/
 *.pyc
 bump-summary.md
-bazzite-todo.md
+cachyos-todo.md
 opensuse-todo.md

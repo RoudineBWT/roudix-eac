@@ -9,8 +9,10 @@
 #   2. The host enrolls lanzaboote's test PK/KEK, Microsoft's KEK and db, and
 #      lanzaboote's test db certificate, then turns Secure Boot on.
 #   3. Second boot: lanzaboote boots under Secure Boot with the owner's key.
-#   4. Third boot, through BootNext: firmware -> Fedora shim -> grub -> kernel
-#      on the same firmware.
+#   4. Third boot, through BootNext: firmware -> openSUSE's systemd-boot ->
+#      kernel on the same firmware (openSUSE's CA is in db next to the owner's).
+#      The vendor is openSUSE; CachyOS takes the same path, see
+#      tests/secure-boot-vm-cachyos.nix.
 { lanzaboote }:
 { lib, pkgs, ... }:
 
@@ -18,6 +20,8 @@ let
   # lanzaboote's own test keys. pkiBundle refuses store paths, so the VM
   # exposes them under /etc.
   keys = "${lanzaboote}/nix/tests/fixtures/uefi-keys";
+  eacnixPkgs = import ../pkgs { inherit pkgs; };
+  caPem = "${eacnixPkgs.opensuse-boot-chain}/opensuse-ca.pem";
 in
 {
   name = "eacnix-lanzaboote-vm";
@@ -31,6 +35,7 @@ in
       ];
       eacnix = {
         enable = true;
+        vendor = "opensuse";
         # OVMF drops Boot#### entries that neither BootOrder nor BootNext
         # references, so the entry has to be listed to survive the reboots
         # below (the MSI board in docs/findings.md keeps it either way).
@@ -61,25 +66,18 @@ in
 
   testScript = ''
     import glob
-    import json
     import os
     import re
     import subprocess
 
-    def check_statuses():
-        """eacnix-check's verdicts, by check id."""
-        status, out = machine.execute("eacnix-check --json")
-        print(out)
-        return status, {x["id"]: x["status"] for x in json.loads(out)}
-
     with subtest("first boot is lanzaboote's normal NixOS"):
         machine.wait_for_unit("multi-user.target")
-        machine.fail("uname -r | grep -q fc45")
+        machine.fail("uname -r | grep -q -- '-default$'")
         machine.succeed("bootctl status 2>/dev/null | grep -q 'Secure Boot: disabled'")
 
     with subtest("eacnix installed its path from lanzaboote's install hook"):
-        machine.succeed("test -e /boot/EFI/eacnix/shimx64.efi")
-        machine.succeed("ls /boot/EFI/eacnix/entries/nixos-eac-generation-1.conf")
+        machine.succeed("test -e /boot/EFI/eacnix/systemd-bootx64.efi")
+        machine.succeed("ls /boot/loader/entries/eacnix-generation-1.conf")
 
     with subtest("a rebuild registers the firmware entry behind the firmware's own"):
         machine.succeed("/nix/var/nix/profiles/system/bin/switch-to-configuration boot")
@@ -115,6 +113,7 @@ in
                 "--enroll-cert", "${keys}/keys/PK/PK.pem",
                 "--microsoft-kek", "all", "--microsoft-db", "all",
                 "--add-db", guid, "${keys}/keys/db/db.pem",
+                "--add-db", "eac00000-0000-4000-8000-000000000001", "${caPem}",
                 "--sb",
             ],
             check=True,
@@ -124,18 +123,24 @@ in
     with subtest("lanzaboote boots under Secure Boot with the owner's key"):
         machine.start()
         machine.wait_for_unit("multi-user.target")
-        machine.fail("uname -r | grep -q fc45")
+        machine.fail("uname -r | grep -q -- '-default$'")
         machine.succeed("bootctl status 2>/dev/null | grep -q 'Secure Boot: enabled (user)'")
-        machine.succeed("eacnix-boot next")
+        machine.succeed("eacnix-boot next --kind systemd-boot --esp /boot")
         machine.shutdown()
 
-    with subtest("the eac path boots through Fedora's shim on the same firmware"):
+    with subtest("the eac path boots through openSUSE's systemd-boot on the same firmware"):
         machine.start()
         machine.wait_for_unit("multi-user.target")
-        machine.succeed("uname -r | grep -q fc45")
-        machine.succeed("grep -q 'BOOT_IMAGE=.*/EFI/eacnix/kernels/' /proc/cmdline")
-        status, results = check_statuses()
-        expected = {k: "pass" for k in results} | {"iommu": "fail"}
-        assert results == expected, results
+        machine.succeed("uname -r | grep -q -- '-default$'")
+        machine.succeed("grep -q 'init=/nix/store/.*-nixos-system-.*/init' /proc/cmdline")
+        # eacnix-check for this vendor is a shell script with no --json: read its text.
+        status, out = machine.execute("eacnix-check")
+        print(out)
+        failed = sorted(
+            re.sub(r"\s{2,}.*", "", line.split("fail", 1)[1].strip())
+            for line in out.splitlines()
+            if line.startswith("✗")
+        )
+        assert failed == ["IOMMU"], failed
   '';
 }

@@ -1,5 +1,13 @@
 # Findings
 
+> **Archive.** The Fedora and Bazzite vendors were removed from this fork; their
+> sections below (and the shim/grub analysis) are kept as the record of what was
+> measured, and no longer match the code (`pkgs/fedora`, `pkgs/bazzite` and the
+> shim-based `eacnix-check` are gone). Only `eacnix-boot`'s ability to clean up a
+> shim/grub install left on the ESP is still there. The current vendors are
+> openSUSE and CachyOS; the CachyOS section at the end says what is known and
+> what is not.
+
 Evidence behind the design in the [README](../README.md): what the pinned
 Fedora artifacts contain, what the TPM measured in the VM tests and on real
 hardware, and the analysis of Fedora's signed grub. Every entry says how it
@@ -300,3 +308,34 @@ From the vendored config (`pkgs/fedora/kernel-config`, 7.2.11-300.fc45):
 | `CONFIG_INTEL_IOMMU_DEFAULT_ON`                              | not set                                              | eacnix passes `intel_iommu=on`.                                                                                             |
 | `CONFIG_IKCONFIG`                                            | not set                                              | No `/proc/config.gz`; see `eacnix.kconfigServices`.                                                                         |
 | `CONFIG_SCHED_CLASS_EXT`, `CONFIG_DEBUG_INFO_BTF`            | `y`                                                  | sched_ext schedulers work.                                                                                                  |
+
+## CachyOS (`linux-cachyos-eac`): not measured yet
+
+Nothing in this section was run on hardware or in the VM tests: it comes from
+reading xddxdd/nix-cachyos-kernel's `eac/` packaging (2026-12-03 master) and
+CachyOS's own wiki and release notes (November 2026 release). Treat every line
+as a claim to check.
+
+- **Packaging (xddxdd).** The kernel, headers, `nvidia-open`, `nvidia-580xx`,
+  `r8125` and `zfs` packages, `systemd-boot-cachyos-signed` and
+  `cachyos-eac-signing-key` are fetched from `mirror.cachyos.org` and unpacked
+  as they are. xddxdd also touches an empty `modules.cer` and one `.cer` per
+  module for nixpkgs' module aggregator, the same trick as this repository's
+  `vendor-kernel.nix` and `kmp.nix`. His kernel derivation copies `config` and
+  `configfile` from nixpkgs' default kernel (a `FIXME` in his code); this
+  fork vendors the real `.config` from the headers package instead.
+- **Boot chain (CachyOS).** Per CachyOS's wiki, the EAC kernel is started
+  through CachyOS's signed systemd-boot from its own firmware entry, and the
+  CachyOS EAC CA goes into the firmware's `db` (sbctl, custom keys). Nothing is
+  re-signed. That is the same shape as the openSUSE vendor, so `eacnix-boot`
+  needs no new boot kind.
+- **Epic's list: unverified.** CachyOS and press coverage say Epic accepts the
+  CachyOS EAC key. This repository cannot check Epic's list; the earlier
+  Roudix note that CachyOS's key is not on it predates the November release.
+- **Unknown until a VM run:** where the kernel's `.config` sits in the headers
+  package (`usr/lib/modules/<release>/build/.config` is assumed), the exact
+  `uname -r` (`<pkgver>-cachyos-eac` is assumed), whether the packages'
+  modules are all signed (the build checks it), the NVIDIA driver version in
+  `nvidia-open` (read from the package's dependencies by `bump_cachyos.py`; the
+  build refuses a userspace of another version), and the CA's fingerprint
+  (`ca.fingerprint` in `pkgs/cachyos/sources.nix` is null until someone pins it).

@@ -9,12 +9,7 @@
 let
   cfg = config.eacnix;
   eacnixPkgs = import ../pkgs { inherit pkgs; };
-  # Bazzite's LTS kernel is its own entry: it comes with different NVIDIA
-  # modules (see pkgs/bazzite/sources.nix).
-  vendor =
-    eacnixPkgs.vendors.${
-      if cfg.vendor == "bazzite" && cfg.bazzite.kernel == "ogc-lts" then "bazzite-lts" else cfg.vendor
-    };
+  vendor = eacnixPkgs.vendors.${cfg.vendor};
   inherit (vendor.kernel.eacnix) vendorName;
 
   # Settings that turn a NixOS system into one booting the vendor's signed kernel
@@ -32,7 +27,7 @@ let
       available = lib.genAttrs kernel.moduleNames (_: null);
       missingModules = lib.filter (m: !(available ? ${lib.replaceStrings [ "-" ] [ "_" ] m}));
 
-      # Module packages the vendor signed (Bazzite's NVIDIA modules) carry
+      # Module packages the vendor signed (its KMPs and NVIDIA modules) carry
       # passthru.eacnix.vendorSigned; anything else is built locally, unsigned.
       signed = p: p.eacnix.vendorSigned or false;
       unsigned = lib.filter (p: !(signed p));
@@ -49,7 +44,7 @@ let
       nvidiaHint = lib.optionalString (nvidiaEnabled && !cfg.nvidia.enable) ''
 
         For NVIDIA's driver, use a vendor's signed modules instead:
-          eacnix.vendor = "bazzite" (or "opensuse");
+          eacnix.vendor = "opensuse" (or "cachyos");
           eacnix.nvidia.enable = true;'';
     in
     {
@@ -68,13 +63,13 @@ let
       # NVIDIA: the vendor's signed open kernel modules and the userspace of the
       # same version, instead of modules built locally against the kernel.
       hardware.nvidia = lib.mkIf cfg.nvidia.enable {
-        package = lib.mkForce vendor.nvidia;
+        package = lib.mkForce vendor.nvidia.${cfg.nvidia.flavor};
         open = lib.mkForce (cfg.nvidia.flavor == "open");
       };
 
       boot.kernelParams = [
-        # Lockdown, integrity mode. Fedora's kernel already locks down under
-        # Secure Boot, Bazzite's doesn't; this enforces it (and module
+        # Lockdown, integrity mode. Neither vendor's kernel is assumed to lock
+        # itself down; this enforces it (and module
         # signatures) on both, with or without Secure Boot.
         "lockdown=integrity"
         # IOMMU on, passthrough off. AMD's IOMMU is on by default in both
@@ -85,17 +80,19 @@ let
         # Easy Anti-Cheat checks for this exact cmdline setting.
         "sysctl.kernel.kexec_load_disabled=1"
       ]
-      # openSUSE's kernel doesn't force module signatures on its own beyond
-      # lockdown, and its AMD IOMMU is not on in every config: say both.
-      ++ lib.optionals (cfg.vendor == "opensuse") [
+      # Neither vendor's kernel forces module signatures on its own beyond
+      # lockdown, and the AMD IOMMU is not on in every config: say both.
+      ++ [
         "module.sig_enforce=1"
         "amd_iommu=on"
       ];
 
-      # openSUSE's signed out-of-tree modules (bcachefs, v4l2loopback, ...):
-      # signed with the kernel's own keys, so unlike a locally built module
-      # they load under lockdown.
-      boot.extraModulePackages = lib.optionals (cfg.vendor == "opensuse") (map (name: vendor.kmps.${name}) cfg.opensuse.kmps);
+      # The vendor's signed out-of-tree modules (openSUSE's bcachefs and
+      # v4l2loopback, CachyOS's r8125 and zfs): signed with the kernel's own
+      # keys, so unlike a locally built module they load under lockdown.
+      boot.extraModulePackages =
+        lib.optionals (cfg.vendor == "opensuse") (map (name: vendor.kmps.${name}) cfg.opensuse.kmps)
+        ++ lib.optionals (cfg.vendor == "cachyos") (map (name: vendor.kmps.${name}) cfg.cachyos.kmps);
       # BPF LSM loaded and active: NixOS's security.lsm already appends `bpf`
       # and passes the list as `lsm=` (asserted below). Lockdown is an early
       # LSM, so `lsm=` doesn't need to name it.
@@ -104,7 +101,7 @@ let
       # command-line interface above, so it is present from early boot.
 
       # libbpf resolves CONFIG_* externs from /boot/config-$(uname -r) or
-      # /proc/config.gz. Neither vendor's kernel has IKCONFIG; both keep their
+      # /proc/config.gz. Neither vendor's kernel is assumed to have IKCONFIG; both keep their
       # config in the vendor's /boot, so BPF programs that read kconfig (every scx
       # scheduler) fail with "failed to open system Kconfig". These services
       # get a private /boot holding just that file; the real ESP is untouched.
@@ -116,7 +113,7 @@ let
       });
 
       # NixOS's default initrd list names modules the vendor doesn't build
-      # (e.g. pcips2 on Fedora). The checks below keep this from hiding a
+      # (e.g. pcips2). The checks below keep this from hiding a
       # module that matters.
       boot.initrd.allowMissingModules = true;
 
@@ -152,26 +149,24 @@ let
           message = "eacnix: EAC requires the BPF LSM, but security.lsm doesn't include \"bpf\".";
         }
         {
-          assertion =
-            cfg.nvidia.enable && vendor.nvidia != null
-            -> (cfg.nvidia.flavor == "open") == (vendor.nvidia.open != null);
-          message = "eacnix: Universal Blue builds NVIDIA's open modules only for Bazzite's ogc kernel, and the proprietary ones only for its ogc-lts kernel; leave eacnix.bazzite.kernel at its default (set from eacnix.nvidia.flavor).";
-        }
-        {
           assertion = cfg.nvidia.enable -> vendor.nvidia != null;
           message =
             if cfg.vendor == "opensuse" then
               "eacnix.nvidia.enable with vendor = \"opensuse\": pkgs/opensuse/sources.nix has no NVIDIA pin yet. Run pkgs/opensuse/update.py (it pins openSUSE's signed NVIDIA modules and NVIDIA's userspace)."
             else
-              "eacnix.nvidia.enable needs eacnix.vendor = \"bazzite\" or \"opensuse\": ${vendorName} ships no signed NVIDIA modules.";
+              "eacnix.nvidia.enable: ${vendorName} ships no signed NVIDIA modules.";
+        }
+        {
+          assertion = (cfg.nvidia.enable && vendor.nvidia != null) -> vendor.nvidia ? ${cfg.nvidia.flavor};
+          message = "eacnix: ${vendorName} has no signed NVIDIA ${cfg.nvidia.flavor} modules. openSUSE signs only the open ones (Turing and newer); CachyOS has both (nvidia-open, nvidia-580xx).";
         }
         {
           assertion = cfg.opensuse.kmps != [ ] -> cfg.vendor == "opensuse";
           message = "eacnix.opensuse.kmps only applies with eacnix.vendor = \"opensuse\".";
         }
         {
-          assertion = cfg.vendor == "opensuse" && cfg.nvidia.enable -> cfg.nvidia.flavor == "open";
-          message = "eacnix: openSUSE signs only NVIDIA's open modules (Turing and newer). For older GPUs use eacnix.vendor = \"bazzite\" with the proprietary flavor.";
+          assertion = cfg.cachyos.kmps != [ ] -> cfg.vendor == "cachyos";
+          message = "eacnix.cachyos.kmps only applies with eacnix.vendor = \"cachyos\".";
         }
         {
           assertion = cfg.nvidia.enable -> nvidiaEnabled;
@@ -191,34 +186,29 @@ in
 
     vendor = lib.mkOption {
       type = lib.types.enum [
-        "fedora"
-        "bazzite"
         "opensuse"
+        "cachyos"
       ];
-      default = "fedora";
+      default = "opensuse";
       description = ''
-        Whose signed kernel the eac path boots: Fedora's
-        (`pkgs/fedora/sources.nix`), Bazzite's (`pkgs/bazzite/sources.nix`) or
-        openSUSE Tumbleweed's (`pkgs/opensuse/sources.nix`).
+        Whose signed kernel the eac path boots: openSUSE Tumbleweed's
+        (`pkgs/opensuse/sources.nix`) or CachyOS's `linux-cachyos-eac`
+        (`pkgs/cachyos/sources.nix`).
 
-        Fedora and Bazzite boot behind Fedora's shim and grub, which is signed
-        by both Microsoft UEFI CAs (2011 and 2023).
-
-        openSUSE has no shim and no MOK: the firmware starts openSUSE's
-        signed systemd-boot directly, which needs openSUSE's Secure Boot CA in
-        the firmware's `db` (Epic lists it as well-known, and its FAQ allows
-        extra keys in `db`). This module exposes the certificate as
+        Neither has a shim or a MOK: the firmware starts the vendor's signed
+        systemd-boot directly, which needs the vendor's Secure Boot CA in the
+        firmware's `db` (the firmware's own key store; Epic's FAQ allows extra
+        keys in `db`). This module exposes the certificate as
         `system.build.eacnix.dbCerts`; with sbctl, copy it to
         `<pkiBundle>/keys/custom/db/` and enroll with
         `sbctl enroll-keys -m -f --custom` (the firmware must be in Setup
-        Mode). Everything else on the machine boots as before. Its signed NVIDIA
-        modules (`eacnix.nvidia`) and KMPs (`eacnix.opensuse.kmps`) need no MOK either.
+        Mode). Everything else on the machine boots as before. The vendor's
+        signed NVIDIA modules (`eacnix.nvidia`) and out-of-tree modules
+        (`eacnix.opensuse.kmps`, `eacnix.cachyos.kmps`) need no MOK either.
 
-        Bazzite's kernel is signed with Universal Blue's certificate, which
-        has to be enrolled as a MOK once (`eacnix-enroll-mok`, then
-        `eac-reboot` and confirm in shim's MokManager). Epic lists Universal
-        Blue's key as well-known. A MOK applies to every boot entry on the
-        machine. Whether EAC treats the vendors differently is unknown.
+        Epic's list of well-known keys has openSUSE. CachyOS says Epic accepts
+        its key for `linux-cachyos-eac`; check Epic's list yourself, nothing
+        here can. Whether EAC treats the vendors differently is unknown.
       '';
     };
 
@@ -250,6 +240,20 @@ in
       '';
     };
 
+    cachyos.kmps = lib.mkOption {
+      type = lib.types.listOf (lib.types.enum (lib.attrNames (import ../pkgs/cachyos/sources.nix).kmods));
+      default = [ ];
+      example = [ "r8125" ];
+      description = ''
+        With `eacnix.vendor = "cachyos"`: the out-of-tree modules to load from
+        CachyOS's signed `linux-cachyos-eac-*` packages, pinned in
+        `pkgs/cachyos/sources.nix`. A locally built module is left out of the
+        eac system; these load, because the kernel trusts them through
+        CachyOS's keys. `zfs` is only the kernel module: the userspace tools
+        come from NixOS's own zfs. NVIDIA's has its own option, `eacnix.nvidia`.
+      '';
+    };
+
     nvidia = {
       enable = lib.mkOption {
         type = lib.types.bool;
@@ -257,15 +261,13 @@ in
         description = ''
           On the eac path, run NVIDIA's driver from a vendor's signed builds
           of NVIDIA's kernel modules, with NVIDIA's userspace at the same
-          version (both pinned in the vendor's `sources.nix`). Universal Blue's
-          are signed with the same MOK as Bazzite's kernel; openSUSE's with the
-          kernel's own keys, so they need no MOK. It replaces
+          version (both pinned in the vendor's `sources.nix`). They are signed
+          with the kernel's own keys, so they need no MOK. It replaces
           `hardware.nvidia.package` and sets `hardware.nvidia.open` from
           `flavor`, in the eac system only; the normal system keeps its own
-          driver. Needs `eacnix.vendor = "bazzite"` or `"opensuse"` and
-          NVIDIA's driver enabled (`services.xserver.videoDrivers`). Epic
-          allows out-of-tree modules, NVIDIA's named, built by an organization
-          and signed with a well-known key.
+          driver. Needs NVIDIA's driver enabled (`services.xserver.videoDrivers`).
+          Epic allows out-of-tree modules, NVIDIA's named, built by an
+          organization and signed with a well-known key.
         '';
       };
 
@@ -277,33 +279,12 @@ in
         default = "open";
         description = ''
           `open`: NVIDIA's open kernel modules, for Turing
-          (GTX 16xx, RTX 20xx) and newer: the 615 branch on Bazzite's current
-          kernel, whatever openSUSE ships (580 as of writing) on openSUSE's.
+          (GTX 16xx, RTX 20xx) and newer. openSUSE ships those only.
           `proprietary`: NVIDIA's proprietary modules (580 branch), only for
-          pre-Turing GPUs (Maxwell, Pascal, Volta), with limited support: it's
-          tested only in a VM without a GPU, never on pre-Turing hardware.
-          Universal Blue builds these modules only for Bazzite's LTS kernel,
-          so choosing it moves the eac path to that kernel, as Bazzite's own
-          `bazzite-nvidia` image does. openSUSE has no proprietary flavor.
+          pre-Turing GPUs (Maxwell, Pascal, Volta), with limited support: only
+          CachyOS builds them (`nvidia-580xx`), never tested on pre-Turing hardware.
         '';
       };
-    };
-
-    bazzite.kernel = lib.mkOption {
-      type = lib.types.enum [
-        "ogc"
-        "ogc-lts"
-      ];
-      default = if cfg.nvidia.enable && cfg.nvidia.flavor == "proprietary" then "ogc-lts" else "ogc";
-      defaultText = lib.literalExpression ''
-        if eacnix.nvidia.enable && eacnix.nvidia.flavor == "proprietary" then "ogc-lts" else "ogc"
-      '';
-      description = ''
-        Which of Bazzite's kernels the eac path boots with
-        `eacnix.vendor = "bazzite"`: `ogc` (the Open Gaming Collective
-        kernel Bazzite's images use) or `ogc-lts` (its LTS branch, used by
-        `bazzite-nvidia`). The NVIDIA flavour decides it unless set.
-      '';
     };
 
     kconfigServices = lib.mkOption {
@@ -318,8 +299,8 @@ in
         systemd services that load BPF programs reading kernel config (libbpf
         `__kconfig` externs), such as sched_ext schedulers. On the eac path
         each gets a private `/boot` with the vendor's kernel config at
-        `/boot/config-<release>`, because neither vendor's kernel has
-        `/proc/config.gz`. Applies to the eac system only.
+        `/boot/config-<release>`, because neither vendor's kernel is
+        assumed to have `/proc/config.gz`. Applies to the eac system only.
       '';
     };
 
@@ -328,7 +309,7 @@ in
         type = lib.types.bool;
         default = true;
         description = ''
-          Install the vendor boot path (the vendor's signed shim and grub,
+          Install the vendor boot path (the vendor's signed systemd-boot,
           plus one boot entry per recent eac generation) to the ESP whenever the
           bootloader is installed. Only systemd-boot is hooked; with another
           bootloader, run `eacnix-boot install` yourself.
@@ -347,20 +328,14 @@ in
         description = "How many recent eac generations get a boot entry, for rollback.";
       };
 
-      timeout = lib.mkOption {
-        type = lib.types.ints.unsigned;
-        default = 3;
-        description = "Seconds grub shows its menu on the eac path.";
-      };
-
       hideFromBootMenu = lib.mkOption {
         type = lib.types.bool;
         default = true;
         description = ''
           Remove the eac specialisation from systemd-boot's menu (the entries
           systemd-boot or lanzaboote write for it). Booting it from there runs
-          the vendor's kernel behind systemd-boot (and lanzaboote's stub), which
-          land in the measured chain instead of shim and grub; only
+          the vendor's kernel behind your own systemd-boot (and lanzaboote's stub), which
+          lands in the measured chain instead of the vendor's signed one; only
           `eac-reboot` or the firmware entry is the compliant path.
         '';
       };
@@ -369,7 +344,7 @@ in
         type = lib.types.str;
         default = "NixOS EAC";
         description = ''
-          Firmware boot entry for the vendor shim. It is created when
+          Firmware boot entry for the vendor's signed systemd-boot. It is created when
           `boot.loader.efi.canTouchEfiVariables` is set. `eac-reboot` boots it
           once through BootNext.
         '';
@@ -443,8 +418,6 @@ in
           cfg.boot.directory
           "--generations"
           (toString cfg.boot.generations)
-          "--timeout"
-          (toString cfg.boot.timeout)
           "--label"
           cfg.boot.label
         ]
@@ -458,24 +431,6 @@ in
           --dir ${lib.escapeShellArg cfg.boot.directory} \
           --kernel-release ${vendor.kernel.modDirVersion} \
           --esp ${lib.escapeShellArg config.boot.loader.efi.efiSysMountPoint} "$@"
-      '';
-      # Queues the vendor's well-known MOKs for enrollment: shim's MokManager
-      # asks to confirm on the next boot through shim.
-      eacnix-enroll-mok = pkgs.writeShellScriptBin "eacnix-enroll-mok" ''
-        set -e
-        pending=0
-        for cert in ${lib.escapeShellArgs vendor.moks}; do
-          if ${pkgs.mokutil}/bin/mokutil --test-key "$cert" | grep -q "already enrolled"; then
-            echo "already enrolled: $cert"
-          else
-            echo "Choose a one-time password; MokManager asks for it on the next boot."
-            ${pkgs.mokutil}/bin/mokutil --import "$cert"
-            pending=1
-          fi
-        done
-        if [ $pending = 1 ]; then
-          echo "Run eac-reboot, then choose \"Enroll MOK\" in MokManager."
-        fi
       '';
       eac-reboot = pkgs.writeShellScriptBin "eac-reboot" ''
         set -e
@@ -496,14 +451,12 @@ in
           eacnix-boot
           eacnix-check
           eac-reboot
-        ]
-        ++ lib.optional (vendor.moks != [ ]) eacnix-enroll-mok;
+        ];
 
         system.build.eacnix = {
           inherit (vendor)
             kernel
             bootChain
-            moks
             dbCerts
             ;
           inherit
@@ -551,12 +504,6 @@ in
 
         assertions = [
           {
-            assertion =
-              (config.boot.lanzaboote.autoEnrollKeys.enable or false)
-              -> config.boot.lanzaboote.autoEnrollKeys.includeMicrosoftKeys;
-            message = "eacnix: ${vendorName}'s shim is signed by Microsoft, so boot.lanzaboote.autoEnrollKeys.includeMicrosoftKeys must stay enabled.";
-          }
-          {
             assertion = cfg.boot.addToBootOrder -> config.boot.loader.efi.canTouchEfiVariables;
             message = "eacnix.boot.addToBootOrder needs boot.loader.efi.canTouchEfiVariables: without it the firmware entry is never created.";
           }
@@ -569,7 +516,7 @@ in
             eacnix.boot.install = false:
               ${installCommand}
           ''
-          ++ lib.optional (vendor.bootKind == "systemd-boot" && (config.boot.loader.systemd-boot.enable || lanzaboote)) ''
+          ++ lib.optional (config.boot.loader.systemd-boot.enable || lanzaboote) ''
             eacnix: ${vendorName}'s systemd-boot reads its entries from the ESP's /loader/entries,
             which is also where your own systemd-boot lists them: its menu will show the eac
             generations too. Don't boot those from there (they would run the vendor kernel behind

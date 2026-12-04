@@ -1,30 +1,25 @@
 # Keeping the pins current
 
-The EAC path runs a vendor's signed kernel, grub and shim, pinned by hash in
+The EAC path runs a vendor's signed kernel and systemd-boot, pinned by hash in
 `pkgs/<vendor>/sources.nix`. Five workflows keep those pins from going stale.
 None of them pushes to a binary cache: the artifacts are fetched from their
-vendors (Koji, ghcr.io, download.opensuse.org) every time.
+vendors (download.opensuse.org, mirror.cachyos.org) every time.
 
 | Workflow | When | What it does |
 |---|---|---|
-| `check-pins.yml` | weekly, on PRs touching `pkgs/` or `scripts/` | Runs the script tests, then builds every pinned artifact (`nix build .#fedora-kernel …`, openSUSE's kernel, KMPs and boot chain included) so a pin that can't be fetched any more fails here. On the weekly run a failure opens (or comments on) an issue labelled `pins`. |
-| `bump-fedora.yml` | weekly, or by hand | `scripts/bump_fedora.py` finds the newest kernel, grub and shim of the pinned Fedora release on Koji (kernel and grub only if they reached Fedora's release/updates repos), downloads the RPMs, rewrites the pins and hashes. The workflow then refreshes `kernel-config` and `kernel-modules.list` (`nix build .#fedora-kernel.vendored`), runs `nix flake check` and commits the bump straight to the default branch. If the checks failed, the commit message says so and an issue (label `bump`) is opened. |
-| `bump-bazzite.yml` | weekly, or by hand | `scripts/bump_bazzite.py` reads the `ostree.linux` label of Bazzite's `bazzite` (flavour `ogc`) and `bazzite-nvidia` (`ogc-lts`) stable images. For a flavour that moved to a newer kernel it rewrites the kernel pins, the akmods layer digests and the `kmod-nvidia` version, and, if NVIDIA's version changed, computes its userspace hashes with `nix store prefetch-file`. The workflow then refreshes `kernel-config` and `kernel-modules.list`, runs `nix flake check` and commits to the default branch (with a failure note in the commit and an issue if the checks failed). A flavour it can't bump on its own becomes an issue (label `bump`). |
+| `check-pins.yml` | weekly, on PRs touching `pkgs/` or `scripts/` | Runs the script tests, then builds every pinned artifact (`nix build .#opensuse-kernel …`, the kernels, modules and boot chains of both vendors) so a pin that can't be fetched any more fails here. On the weekly run a failure opens (or comments on) an issue labelled `pins`. |
 | `bump-opensuse.yml` | weekly, or by hand (optionally with a `snapshot` input) | `scripts/bump_opensuse.py` finds the newest Tumbleweed snapshot that is also kept under `/history` and runs `pkgs/opensuse/update.py` to repin the kernel, the KMPs, systemd-boot and shim to it, all from that one snapshot (a KMP is built for one exact kernel). A snapshot with the same packages as the pin is not pinned. The workflow then refreshes `kernel-config` and `kernel-modules.list` (`nix build .#opensuse-kernel.vendored`), builds the kernel, its KMPs and the boot chain, runs the openSUSE VM checks (`kernel-vm-opensuse`, `secure-boot-vm-opensuse`) and commits to the default branch (with a failure note in the commit and an issue if the build or the checks failed). A snapshot it can't pin on its own becomes an issue (label `bump`). |
+| `bump-cachyos.yml` | weekly, or by hand | `scripts/bump_cachyos.py` reads CachyOS's package database (`cachyos.db`) and, when `linux-cachyos-eac` is newer than the pin, repins the kernel, its headers, the NVIDIA, ZFS and r8125 packages, systemd-boot and the signing key, all at one version (a module is signed for one exact kernel build). It also reads the kernel's `.config` out of the headers package, kernel.org's hash of the vanilla source and NVIDIA's driver versions (from the packages' dependencies). The workflow then refreshes `kernel-modules.list` (`nix build .#cachyos-kernel.vendored`), builds the kernel, its modules and the boot chain, runs the CachyOS VM checks (`kernel-vm-cachyos`, `secure-boot-vm-cachyos`) and commits to the default branch (with a failure note in the commit and an issue if the build or the checks failed). A database caught half-way through an update (mixed versions) or a missing package becomes an issue (label `bump`). |
 | `update-flake-lock.yml` | weekly (Sunday), or by hand | `nix flake update`, then `nix flake check`. `flake.lock` is committed to the default branch either way; if the checks failed, the commit says so and an issue is opened. Nothing is done when the lock didn't change. |
 
-## Why Bazzite has an issue fallback
+## Why CachyOS has an issue fallback
 
-Universal Blue builds NVIDIA's modules per kernel, and NVIDIA's userspace hashes
-(`sha256_64bit`, `settingsSha256`, `persistencedSha256`) have to match the exact
-version of its `kmod-nvidia`. The registry doesn't hold them, so the script
-downloads NVIDIA's `.run` and the `nvidia-settings` / `nvidia-persistenced`
-sources for that version and hashes them with Nix (this is the one step that
-needs `nix`). If that fails, if the akmods images aren't published yet, or if
-the kernel's major version changed, nothing is written for that flavour and the
-issue says why. The manual steps are in the README ("To bump a vendor").
-The comments in `pkgs/bazzite/sources.nix` that quote an image tag or digest
-are not updated by the script.
+CachyOS is a rolling repo: its database can be caught while the kernel is
+already new and a module package (NVIDIA, ZFS, r8125) is not yet. Pinning that
+mix would give modules signed for another kernel build, so the script writes
+nothing and the reason goes into an issue; the next weekly run tries again.
+Old package files also disappear from the mirror, which is why the bump has to
+keep up and `check-pins.yml` fetches every pin weekly.
 
 ## Why openSUSE has an issue fallback
 
@@ -47,31 +42,29 @@ the `snapshot` input, or see "Running the scripts by hand".
 ## Running the scripts by hand
 
 ```bash
-python3 scripts/bump_fedora.py --dry-run     # report only, writes nothing
-python3 scripts/bump_fedora.py               # rewrites pkgs/fedora/sources.nix, writes bump-summary.md
-python3 scripts/bump_bazzite.py --dry-run    # report only; without it, rewrites pkgs/bazzite/sources.nix
 python3 scripts/bump_opensuse.py --dry-run   # report only: the newest snapshot under /history
 nix shell nixpkgs#python3 nixpkgs#rpm nixpkgs#cpio nixpkgs#zstd -c \
   python3 scripts/bump_opensuse.py [--snapshot YYYYMMDD]   # rewrites pkgs/opensuse/{sources.nix,kernel-config}
-python3 scripts/watch_bazzite.py             # report only: writes bazzite-report.md when a newer kernel exists
+python3 scripts/bump_cachyos.py --dry-run    # report only: the newest linux-cachyos-eac
+nix shell nixpkgs#python3 nixpkgs#zstd nixpkgs#gnutar -c \
+  python3 scripts/bump_cachyos.py            # rewrites pkgs/cachyos/{sources.nix,kernel-config}
 python3 -m unittest discover -s scripts -v   # offline tests (network mocked)
 ```
 
 `bump_opensuse.py` pins a snapshot only if it is newer than the pin (an explicit
 `--snapshot` may go backwards), and puts the files back when the snapshot brings
-no new package or can't be pinned. `bump_fedora.py` never goes backwards (a stale mirror can't downgrade a pin) and
-only accepts builds present in Fedora's release/updates repositories, unless run
-with `--allow-unstable`. If those repositories can't be listed it says so in the
-commit or PR text instead of failing.
+no new package or can't be pinned. `bump_cachyos.py` never goes backwards (a
+stale mirror can't downgrade a pin) and refuses a database whose kernel and
+module packages are at different versions.
 
 ## Limits
 
-- The parsing and rewriting of the pinned files and both scripts' decision logic
-  are covered by offline tests. The calls to Koji, the Fedora mirrors, ghcr.io and
-  cdn.kernel.org are not: they depend on those services' page and API formats,
+- The parsing and rewriting of the pinned files and the scripts' decision logic
+  are covered by offline tests. The calls to download.opensuse.org,
+  mirror.cachyos.org and cdn.kernel.org are not: they depend on those services' page and API formats,
   so the first runs should be watched.
 - A bump lands on the default branch without review, **even when `nix flake
-  check` (or, for openSUSE, the kernel build) failed** (the commit message and an issue say so). It changes which
+  check` (or the kernel build) failed** (the commit message and an issue say so). It changes which
   signed boot chain the EAC entry runs: read the commit, and boot the new entry
   (`eacnix-check`) before relying on it. After a failed check, fix or revert
   the commit.

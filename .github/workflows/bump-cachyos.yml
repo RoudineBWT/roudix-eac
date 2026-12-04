@@ -1,20 +1,22 @@
-name: "⬆️ Bump Bazzite pins"
+name: "⬆️ Bump CachyOS pins"
 
-# Weekly: compare the kernel of Bazzite's current stable images with the pins
-# in pkgs/bazzite/sources.nix. When a flavour moved, rewrite its pins (kernel,
-# akmods layers, kmod-nvidia version and, if that changed, NVIDIA's userspace
-# hashes), refresh the vendored kernel config, run the flake checks and commit
-# the bump straight to the default branch. If the checks failed, the commit says
-# so and an issue is opened. A flavour that can't be bumped automatically (akmods
-# images not published yet, a hash that can't be computed, a new kernel major)
-# becomes an issue with what's left to do.
+# Weekly: look for a newer linux-cachyos-eac in CachyOS's package database.
+# CachyOS is a rolling repo and drops old package files from its mirror, so the
+# pins have to follow it. The kernel, its headers, the NVIDIA/ZFS/r8125 modules,
+# systemd-boot and the signing key are repinned together
+# (scripts/bump_cachyos.py), because a module is signed for one exact kernel
+# build. The workflow then refreshes the vendored kernel config and module
+# list, builds the kernel, its modules and the boot chain, runs the CachyOS VM
+# checks and commits the bump straight to the default branch. If the build or
+# the checks failed, the commit says so and an issue is opened. A database that
+# is caught half-way through an update becomes an issue with the reason.
 #
 # Needs: no branch protection blocking pushes from github-actions on the
 # default branch.
 
 on:
   schedule:
-    - cron: "29 5 * * 1"
+    - cron: "27 6 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -22,7 +24,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: bump-bazzite
+  group: bump-cachyos
   cancel-in-progress: false
 
 jobs:
@@ -32,13 +34,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Before the script: it calls `nix store prefetch-file` when NVIDIA's version changes.
+      # Before the script: it needs zstd and tar.
       - name: Install Nix
         uses: DeterminateSystems/determinate-nix-action@v3
 
-      - name: Look for a newer Bazzite kernel
+      - name: Look for a newer linux-cachyos-eac
         id: bump
-        run: python3 scripts/bump_bazzite.py
+        run: nix shell nixpkgs#python3 nixpkgs#zstd nixpkgs#gnutar -c python3 scripts/bump_cachyos.py
 
       - name: Open an issue for what needs a person
         if: steps.bump.outputs.todo == 'true'
@@ -49,9 +51,9 @@ jobs:
           gh label create bump --color FBCA04 --description "Vendor kernel bump needed" 2>/dev/null || true
           n=$(gh issue list --state all --label bump --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
           if [ -n "$n" ]; then
-            echo "Issue #$n already covers this kernel."
+            echo "Issue #$n already covers this version."
           else
-            gh issue create --title "$TITLE" --label bump --body-file bazzite-todo.md
+            gh issue create --title "$TITLE" --label bump --body-file cachyos-todo.md
           fi
 
       - name: Free disk space
@@ -61,15 +63,20 @@ jobs:
           sudo docker image prune -af || true
           df -h /
 
+      # bump_cachyos.py already wrote kernel-config; this rewrites it from the unpacked
+      # kernel and adds kernel-modules.list (which needs the kernel unpacked by Nix).
       - name: Refresh the vendored kernel config
         if: steps.bump.outputs.changed == 'true'
         run: |
-          nix build -L .#bazzite-kernel.vendored -o vendored
-          cp -L --no-preserve=mode vendored/* pkgs/bazzite/ogc/
+          nix build -L .#cachyos-kernel.vendored -o vendored
+          cp -L --no-preserve=mode vendored/* pkgs/cachyos/
           rm vendored
-          nix build -L .#bazzite-lts-kernel.vendored -o vendored
-          cp -L --no-preserve=mode vendored/* pkgs/bazzite/ogc-lts/
-          rm vendored
+
+      - name: Build the kernel, its modules and the boot chain
+        id: build
+        if: steps.bump.outputs.changed == 'true'
+        continue-on-error: true
+        run: nix build -L --no-link .#cachyos-kernel .#cachyos-kmps .#cachyos-boot-chain
 
       - name: Enable KVM (for the VM tests)
         if: steps.bump.outputs.changed == 'true'
@@ -78,31 +85,40 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      # Only the CachyOS tests: openSUSE's pins didn't move.
       - name: Flake checks
         id: check
         if: steps.bump.outputs.changed == 'true'
         continue-on-error: true
-        run: nix flake check -L
+        run: |
+          nix flake check --no-build -L
+          nix build -L --no-link \
+            .#checks.x86_64-linux.kernel-vm-cachyos \
+            .#checks.x86_64-linux.secure-boot-vm-cachyos
 
       - name: Commit the bump to the default branch
         if: steps.bump.outputs.changed == 'true'
         env:
           TITLE: ${{ steps.bump.outputs.title }}
+          BUILD: ${{ steps.build.outcome }}
           CHECK: ${{ steps.check.outcome }}
           BASE: ${{ github.event.repository.default_branch }}
         run: |
           git config user.name "eacnix pins bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A pkgs/bazzite
+          git add -A pkgs/cachyos
+          if [ "$BUILD" != "success" ]; then
+            printf '\n**The kernel build failed** when this bump was made, see the workflow run.\n' >> bump-summary.md
+          fi
           if [ "$CHECK" != "success" ]; then
-            printf '\n**`nix flake check` failed** when this bump was made, see the workflow run.\n' >> bump-summary.md
+            printf '\n**The flake checks failed** when this bump was made, see the workflow run.\n' >> bump-summary.md
           fi
           git commit -m "$TITLE" -m "$(cat bump-summary.md)"
           git pull --rebase origin "$BASE"
           git push origin "HEAD:$BASE"
 
-      - name: Open an issue when the checks failed
-        if: steps.bump.outputs.changed == 'true' && steps.check.outcome != 'success'
+      - name: Open an issue when the build or the checks failed
+        if: steps.bump.outputs.changed == 'true' && (steps.build.outcome != 'success' || steps.check.outcome != 'success')
         env:
           GH_TOKEN: ${{ github.token }}
           TITLE: ${{ steps.bump.outputs.title }}
@@ -110,5 +126,5 @@ jobs:
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           gh label create bump --color FBCA04 --description "Vendor kernel bump needed" 2>/dev/null || true
           gh issue create --label bump \
-            --title "Checks failed after bump: $TITLE" \
-            --body "The bump was committed to the default branch, but \`nix flake check\` failed: $run_url. Fix or revert the commit."
+            --title "Build or checks failed after bump: $TITLE" \
+            --body "The bump was committed to the default branch, but the kernel build or the CachyOS checks failed: $run_url. Fix or revert the commit."
