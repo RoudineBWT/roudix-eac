@@ -16,6 +16,9 @@
   sources,
 }:
 
+let
+  unpack = import ./unpack.nix;
+in
 stdenvNoCC.mkDerivation {
   pname = "cachyos-boot-chain";
   version = "systemd-boot-${sources.systemd-boot.version}";
@@ -34,8 +37,9 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
 
-    tar -I zstd -xf $bootPkg usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed
-    tar -I zstd -xf $keyPkg usr/share/cachyos-eac/cachyos-eac-ca.der
+    ${unpack}
+    cachyos_extract $bootPkg usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed
+    cachyos_extract $keyPkg usr/share/cachyos-eac/cachyos-eac-ca.der
 
     mkdir -p $out/EFI/cachyos-eac
     cp usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed $out/EFI/cachyos-eac/systemd-bootx64.efi

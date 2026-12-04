@@ -16,6 +16,7 @@
 
 let
   inherit (sources.kernel) modDirVersion;
+  unpack = import ./unpack.nix;
 in
 {
   pname,
@@ -39,7 +40,8 @@ stdenvNoCC.mkDerivation {
   dontFixup = true;
 
   installPhase = ''
-    tar -I zstd -xf $src
+    ${unpack}
+    cachyos_extract $src
     d=usr/lib/modules/${modDirVersion}/extramodules
     if [ ! -d $d ]; then
       echo "${pname}: the package has no extramodules for ${modDirVersion}; it holds:" >&2

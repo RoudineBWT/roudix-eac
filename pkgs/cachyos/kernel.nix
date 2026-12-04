@@ -24,6 +24,7 @@
 
 let
   inherit (sources.kernel) version modDirVersion;
+  unpack = import ./unpack.nix;
 in
 callPackage ../vendor-kernel.nix {
   vendor = "cachyos";
@@ -48,7 +49,8 @@ callPackage ../vendor-kernel.nix {
     dontFixup = true;
 
     installPhase = ''
-      tar -I zstd -xf $pkg
+      ${unpack}
+      cachyos_extract $pkg
       m=usr/lib/modules/${modDirVersion}
       test -f $m/vmlinuz || { echo "vmlinuz missing from the linux-cachyos-eac package (modDirVersion ${modDirVersion})" >&2; find usr/lib/modules -maxdepth 2 >&2; exit 1; }
 
@@ -63,7 +65,7 @@ callPackage ../vendor-kernel.nix {
       test "$(sbverify --list $out/vmlinuz | grep -c '^signature [0-9]')" = 1
 
       # The kernel's own config is only in the headers package.
-      tar -I zstd -xf $headers $m/build/.config
+      cachyos_extract $headers $m/build/.config
       cp $m/build/.config $out/config
 
       bad=0
