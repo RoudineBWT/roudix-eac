@@ -2,11 +2,14 @@
 
 The CachyOS bump has its own file, test_bump_cachyos.py."""
 
+import calendar
+import datetime
 import os
 import shutil
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -151,9 +154,36 @@ class BumpOpensuseFlow(unittest.TestCase):
             {"kernel": "7.3.6-2-default", "systemd-boot": "262.2", "bcachefs": "1.39.7", "v4l2loopback": "0.15.4"},
         )
 
+    def live(self, media, repomd):
+        """live_snapshot() with these two answers from the server (None: unreachable)."""
+        def get(url):
+            body = media if url.endswith("/media") else repomd
+            if body is None:
+                raise urllib.error.URLError("unreachable")
+            return body
+
+        with mock.patch.object(bump_opensuse, "http_get", get), \
+             mock.patch.object(bump_opensuse, "_today", lambda: datetime.date(2026, 12, 7)):
+            return bump_opensuse.live_snapshot()
+
     def test_live_snapshot_from_media_file(self):
-        with mock.patch.object(bump_opensuse, "http_get", lambda url: b"openSUSE\nopenSUSE-20261203-0\n1\n"):
-            self.assertEqual(bump_opensuse.live_snapshot(), "20261203")
+        self.assertEqual(self.live(b"openSUSE\nopenSUSE-20261203-0\n1\n", None), "20261203")
+
+    def test_live_snapshot_from_revision_date(self):
+        repomd = b"<repomd><revision>20261206</revision></repomd>"
+        self.assertEqual(self.live(b"openSUSE BuildService\n", repomd), "20261206")
+
+    def test_live_snapshot_from_revision_unix_timestamp(self):
+        # The revision is a Unix timestamp on some mirrors; its first 8 digits
+        # (17966330) used to be fed to strptime and blew up.
+        ts = calendar.timegm((2026, 12, 6, 23, 59, 0))
+        repomd = f"<repomd><revision>{ts}</revision></repomd>".encode()
+        self.assertEqual(self.live(b"openSUSE BuildService\n", repomd), "20261206")
+
+    def test_live_snapshot_never_returns_something_that_is_not_a_date(self):
+        repomd = b"<repomd><revision>17966330</revision></repomd>"
+        self.assertEqual(self.live(b"", repomd), "20261207")  # falls back to today
+        self.assertEqual(self.live(None, None), "20261207")
 
     def test_latest_snapshot_skips_days_missing_from_history(self):
         with mock.patch.object(bump_opensuse, "live_snapshot", lambda: "20261203"), \

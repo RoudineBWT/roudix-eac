@@ -47,20 +47,71 @@ HISTORY_LAG_DAYS = 7
 
 # ── finding the newest snapshot ─────────────────────────────────────────────
 
+def _today() -> dt.date:
+    return dt.datetime.now(dt.timezone.utc).date()
+
+
+def _as_snapshot(day: dt.date) -> str:
+    return day.strftime("%Y%m%d")
+
+
+def _plausible(day: dt.date) -> bool:
+    """A live snapshot is never in the future (bar a timezone) nor months old."""
+    today = _today()
+    return today - dt.timedelta(days=60) <= day <= today + dt.timedelta(days=1)
+
+
+def _date_from_digits(digits: str) -> dt.date | None:
+    """`digits` read as YYYYMMDD, or as a Unix timestamp when it is longer.
+
+    The repository metadata's <revision> is not always a date: depending on the
+    mirror it can be a Unix timestamp. Taking its first 8 digits blindly gives
+    garbage (e.g. 17966330) that strptime then rejects.
+    """
+    day = None
+    if len(digits) == 8:
+        try:
+            day = dt.datetime.strptime(digits, "%Y%m%d").date()
+        except ValueError:
+            pass
+    elif 9 <= len(digits) <= 11:  # seconds since the epoch
+        try:
+            day = dt.datetime.fromtimestamp(int(digits), dt.timezone.utc).date()
+        except (ValueError, OverflowError, OSError):
+            pass
+    return day if day is not None and _plausible(day) else None
+
+
 def live_snapshot() -> str:
-    """The snapshot the live Tumbleweed repo is at (YYYYMMDD)."""
+    """The snapshot the live Tumbleweed repo is at (YYYYMMDD).
+
+    Tries the media file, then the repository metadata, and only trusts a value
+    that is a real, recent date. If neither tells, falls back to today (UTC):
+    latest_snapshot() walks back from it until /history holds the snapshot, so
+    an upper bound is all it needs.
+    """
     try:
         for line in http_get(f"{LIVE}/media.1/media").decode().splitlines():
-            m = re.fullmatch(r"openSUSE-(\d{8})-\d+", line.strip())
-            if m:
-                return m.group(1)
+            m = re.fullmatch(r"(?:openSUSE-)?(\d{8})(?:-\d+)?", line.strip())
+            day = _date_from_digits(m.group(1)) if m else None
+            if day:
+                return _as_snapshot(day)
     except urllib.error.URLError:
         pass
-    # Same number, as the repository metadata's revision.
-    m = re.search(r"<revision>(\d{8})", http_get(f"{LIVE}/repodata/repomd.xml").decode())
-    if not m:
-        raise SystemExit("could not tell which snapshot Tumbleweed is at")
-    return m.group(1)
+    try:
+        repomd = http_get(f"{LIVE}/repodata/repomd.xml").decode()
+    except urllib.error.URLError:
+        repomd = ""
+    # <revision> is the snapshot as YYYYMMDD on some mirrors and a Unix
+    # timestamp on others; the first <timestamp> is a Unix timestamp.
+    for pattern in (r"<revision>\s*(\d+)\s*</revision>", r"<timestamp>\s*(\d+)\s*</timestamp>"):
+        m = re.search(pattern, repomd)
+        day = _date_from_digits(m.group(1)) if m else None
+        if day:
+            return _as_snapshot(day)
+    today = _today()
+    print(f"warning: could not read the live snapshot, starting from today ({today})", file=sys.stderr)
+    return _as_snapshot(today)
 
 
 def in_history(snapshot: str) -> bool:
