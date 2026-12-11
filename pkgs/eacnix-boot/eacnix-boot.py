@@ -389,6 +389,33 @@ def newest_sdboot_entry(esp):
     return max(found)[1] if found else None
 
 
+# Boot loader interface (systemd-boot): variable read once at the next boot.
+LOADER_GUID = "4a67b082-0a4c-41cf-b6c7-440b29bb8c4f"
+EFIVARS = "/sys/firmware/efi/efivars"
+
+
+def set_oneshot(entry):
+    """Name the systemd-boot entry for the next boot only (LoaderEntryOneShot).
+
+    `bootctl set-oneshot` refuses ("Not booted with a supported boot loader")
+    when the running system wasn't started by systemd-boot: the image builder
+    of the VM tests boots its kernel directly through OVMF. systemd-boot reads
+    the variable at the next boot whoever wrote it, so fall back to writing it
+    ourselves: attributes (NV|BS|RT) followed by the UTF-16LE entry id.
+    """
+    try:
+        subprocess.run(["bootctl", "set-oneshot", entry], check=True)
+        return
+    except subprocess.CalledProcessError as e:
+        log(f"bootctl set-oneshot failed ({e.returncode}); writing LoaderEntryOneShot directly")
+    path = os.path.join(EFIVARS, f"LoaderEntryOneShot-{LOADER_GUID}")
+    data = (0x7).to_bytes(4, "little") + entry.encode("utf-16-le") + b"\0\0"
+    if os.path.exists(path):
+        os.remove(path)
+    with open(path, "wb") as f:
+        f.write(data)
+
+
 def next_boot(args):
     num = find_entry(args.label)
     if num is None:
@@ -400,7 +427,7 @@ def next_boot(args):
         entry = newest_sdboot_entry(args.esp) if args.esp else None
         if entry is None:
             sys.exit("eacnix-boot: no eac boot entry installed on the ESP; run `eacnix-boot install`")
-        subprocess.run(["bootctl", "set-oneshot", entry], check=True)
+        set_oneshot(entry)
         log(f"one-shot entry: {entry}")
     efibootmgr("--bootnext", num)
     log(f"next boot: Boot{num} ({args.label})")

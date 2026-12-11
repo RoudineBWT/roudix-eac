@@ -84,6 +84,23 @@ class FirmwareEntry(unittest.TestCase):
         self.assertTrue([c for c in calls if c and c[0] == "--create-only"])
 
 
+class OneShot(unittest.TestCase):
+    def test_bootctl_is_used_when_it_works(self):
+        with mock.patch.object(eb.subprocess, "run") as run, mock.patch("builtins.open") as op:
+            eb.set_oneshot("eacnix-generation-1.conf")
+        run.assert_called_once_with(["bootctl", "set-oneshot", "eacnix-generation-1.conf"], check=True)
+        op.assert_not_called()
+
+    def test_falls_back_to_the_efi_variable_when_bootctl_refuses(self):
+        with tempfile.TemporaryDirectory() as d, \
+             mock.patch.object(eb, "EFIVARS", d), \
+             mock.patch.object(eb.subprocess, "run", side_effect=eb.subprocess.CalledProcessError(1, "bootctl")):
+            eb.set_oneshot("eacnix-generation-1.conf")
+            data = (Path(d) / f"LoaderEntryOneShot-{eb.LOADER_GUID}").read_bytes()
+        self.assertEqual(data[:4], b"\x07\x00\x00\x00")
+        self.assertEqual(data[4:].decode("utf-16-le"), "eacnix-generation-1.conf\0")
+
+
 class VendorSwitchOnTheEsp(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

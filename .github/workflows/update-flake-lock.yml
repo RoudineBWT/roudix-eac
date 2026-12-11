@@ -2,7 +2,7 @@ name: "🔒 Update flake.lock"
 
 # Every 2-3 days (Mon, Wed, Fri), after the bumps and the pin check: `nix flake update`, run the flake checks and commit flake.lock
 # straight to the default branch. If the checks failed, the commit says so and
-# an issue is opened.
+# an issue is opened (or the one already open gets a comment).
 #
 # Needs: no branch protection blocking pushes from github-actions on the
 # default branch.
@@ -83,7 +83,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          gh label create bump --color FBCA04 --description "Vendor kernel bump needed" 2>/dev/null || true
-          gh issue create --label bump \
-            --title "Checks failed after flake.lock update" \
-            --body "flake.lock was committed to the default branch, but \`nix flake check\` failed: $run_url. Fix or revert the commit."
+          title="Checks failed after flake.lock update"
+          # One open issue at a time: a failing run while it is still open only
+          # adds a comment, instead of a new issue every Mon/Wed/Fri.
+          existing=$(gh issue list --state open --search "\"$title\" in:title" \
+            --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" \
+              --body "Still failing after the latest flake.lock update: $run_url"
+          else
+            gh label create bump --color FBCA04 --description "Vendor kernel bump needed" 2>/dev/null || true
+            gh issue create --label bump \
+              --title "$title" \
+              --body "flake.lock was committed to the default branch, but \`nix flake check\` failed: $run_url. Fix or revert the commit."
+          fi
