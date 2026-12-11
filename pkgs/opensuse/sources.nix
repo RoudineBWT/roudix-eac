@@ -10,7 +10,7 @@
 # writes the first; see ../vendor-kernel.nix for the second):
 #   nix build .#opensuse-kernel.vendored && cp result/* pkgs/opensuse/
 let
-  snapshot = "20261205";
+  snapshot = "20261209";
   mirrors = file: [
     "https://download.opensuse.org/history/${snapshot}/tumbleweed/repo/oss/${file}"
     "https://download.opensuse.org/tumbleweed/repo/oss/${file}"
@@ -21,17 +21,17 @@ in
   release = "tumbleweed-${snapshot}";
 
   kernel = {
-    version = "7.3.7";
-    modDirVersion = "7.3.7-1-default";
+    version = "7.3.8";
+    modDirVersion = "7.3.8-1-default";
     # Vanilla source of the same upstream version, for kernelPackages tools
     # (turbostat, cpupower, ...). The kernel itself never builds from this.
     upstream = {
-      url = "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.7.tar.xz";
-      hash = "sha256-xMu5DBL5DVnkkyC5qwtee33gwV3Vbt5bwMgboWsw5Z0=";
+      url = "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.8.tar.xz";
+      hash = "sha256-kuEY837JlxuyD5EUTMWQf6xK94mfYBCWgc4kYuDiLuw=";
     };
     rpm = {
-      urls = mirrors "x86_64/kernel-default-7.3.7-1.1.x86_64.rpm";
-      hash = "sha512-61h/MeKDMyU5GFGla8AkjN1/+EANMbYz/bM3ucK6iQzfArhCmT9L/35nekSI2JIQJkbswoOiuM8kiM9j8M/xwQ==";
+      urls = mirrors "x86_64/kernel-default-7.3.8-1.1.x86_64.rpm";
+      hash = "sha512-zCeovcpBaCdpacx1ry55tFsDOeRPybHn6auf7VoV/V80Foa9r8P+bc5hGN9//Vx1a0fZo3dtGYN6QkW0Z84GWw==";
     };
   };
 
@@ -39,13 +39,13 @@ in
   kmps = {
     bcachefs = {
       version = "1.39.7";
-      urls = mirrors "x86_64/bcachefs-kmp-default-1.39.7_k7.3.7_1-1.4.x86_64.rpm";
-      hash = "sha512-8STQ7NTZvC9LBNhOS9u+59kv7v8BKn4ol/25HH/jWpZKTNuUOuwerZwqhQDOuXB/TzqcgCSXXC5X6F9/BSHIhg==";
+      urls = mirrors "x86_64/bcachefs-kmp-default-1.39.7_k7.3.8_1-1.6.x86_64.rpm";
+      hash = "sha512-k3kNYepwpUrn6wfM/2a18SYBvXlVluS1KTuN6p6kDuHBFsDoShgnTlQrvBIKgp97Pg98Wa9s5V0fjwpvnHYqbw==";
     };
     v4l2loopback = {
       version = "0.15.4";
-      urls = mirrors "x86_64/v4l2loopback-kmp-default-0.15.4_k7.3.7_1-2.23.x86_64.rpm";
-      hash = "sha512-ur4beQfnr2Q5lCf/Bc+eCG6xNMaRDJh6vZvmfSfy35kAxanW6aVydz7QatLKsZ4YaQ0mHgixyTy8iSBc8AdDjw==";
+      urls = mirrors "x86_64/v4l2loopback-kmp-default-0.15.4_k7.3.8_1-2.25.x86_64.rpm";
+      hash = "sha512-2RH//MQaeoG1KMVt+ghYkkPdKcjZ9rLnGuK1Xhu4SngIc5kBhewdVS/ZHzSUtjIHW7OGboQsIpJjTU/gtfH0Wg==";
     };
   };
 
@@ -57,13 +57,13 @@ in
 
   systemd-boot = {
     version = "262.2";
-    urls = mirrors "x86_64/systemd-boot-262.2-2.1.x86_64.rpm";
-    hash = "sha512-XiLFQ8chd+oOanI/QhbOV6kN/8PofRsabbH/oHPf2ayw7hFy/dBOpRGctSrwWvnEqZJQb5omgVNrSXOUCWuFFg==";
+    urls = mirrors "x86_64/systemd-boot-262.2-2.2.x86_64.rpm";
+    hash = "sha512-xXTfGHEBLQJgv1jkUejID4EPjpIgOxJ4CxPTDajm6Avb8UHbAKvnv9DwjEh9nsXFxTeIA1JnBDdu3jINaqVIWw==";
   };
 
   # Only used to extract the openSUSE Secure Boot CA certificate.
   shim = {
-    urls = mirrors "x86_64/shim-16.1-4.2.x86_64.rpm";
-    hash = "sha512-L/CuTrhPZ5FupO24QDF/GkHLGJ1O3cKCXmDapRVGF3Sk/km4GnTMcTXlPtR2FYTtFD7DrYlfS1luqbqstT2Oaw==";
+    urls = mirrors "x86_64/shim-16.1-4.3.x86_64.rpm";
+    hash = "sha512-VmJYdqXSRHn6JO9R6Ni62MGoEHe1uheSdIbiVAo1MjHyDaBlIg5FZZlzVtGy1APyZg/YzHFAME2suqmT7VtBpw==";
   };
 }

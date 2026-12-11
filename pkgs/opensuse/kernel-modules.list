@@ -4230,7 +4230,6 @@ phram
 phy_bcm_kona_usb2
 phy_can_transceiver
 phy_generic
-phy_google_usb
 phy_intel_lgm_emmc
 phy_isp1301
 phy_lgm_usb
