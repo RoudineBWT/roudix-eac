@@ -18,43 +18,43 @@ let
   repo = "https://mirror.cachyos.org/repo/x86_64/cachyos";
 in
 {
-  release = "cachyos-eac-7.3.7-3";
+  release = "cachyos-eac-7.3.9-1";
 
   kernel = {
     # Upstream version, and the release the kernel reports: <pkgver>-cachyos-eac.
-    version = "7.3.7";
-    pkgver = "7.3.7-3";
-    modDirVersion = "7.3.7-3-cachyos-eac";
+    version = "7.3.9";
+    pkgver = "7.3.9-1";
+    modDirVersion = "7.3.9-1-cachyos-eac";
     # Vanilla source of the same upstream version, for kernelPackages tools
     # (turbostat, cpupower, ...). The kernel itself never builds from this.
     # The hash is filled in by bump_cachyos.py (from kernel.org's sha256sums).
     upstream = {
-      url = "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.7.tar.xz";
-      hash = "sha256-xMu5DBL5DVnkkyC5qwtee33gwV3Vbt5bwMgboWsw5Z0=";
+      url = "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.9.tar.xz";
+      hash = "sha256-C042r/po3P6F/uRXXhdgBg+/XUexeU1j+VCcGl3MNK4=";
     };
     pkg = {
-      url = "${repo}/linux-cachyos-eac-7.3.7-3-x86_64.pkg.tar.zst";
-      hash = "sha256-HwFpVfMGTW0ui8KSYP62ps7hXAXOqGVqk1t1kNNNTMM=";
+      url = "${repo}/linux-cachyos-eac-7.3.9-1-x86_64.pkg.tar.zst";
+      hash = "sha256-JaghjkGuXOTRzRzD6GvsHj2mEIbxEf8udTNBuUBxjHs=";
     };
     # Only for its .config: the vendored kernel-config comes from here.
     headers = {
-      url = "${repo}/linux-cachyos-eac-headers-7.3.7-3-x86_64.pkg.tar.zst";
-      hash = "sha256-ti47O9YNXcJ2No9Z6FB6GKnHRYm3Id+Hf8iPH+nbyF8=";
+      url = "${repo}/linux-cachyos-eac-headers-7.3.9-1-x86_64.pkg.tar.zst";
+      hash = "sha256-Ox0HmJlqeC9ym6cBy+F0kgIYy1oE5ZSG8ouDdy/Uvow=";
     };
   };
 
   # Out-of-tree modules CachyOS builds and signs for exactly this kernel.
   kmods = {
     r8125 = {
-      version = "7.3.7-3";
-      url = "${repo}/linux-cachyos-eac-r8125-7.3.7-3-x86_64.pkg.tar.zst";
-      hash = "sha256-yEXu8k2gOt3rOjbghOitccp/Br87yH4pZ+L5vMhVlXM=";
+      version = "7.3.9-1";
+      url = "${repo}/linux-cachyos-eac-r8125-7.3.9-1-x86_64.pkg.tar.zst";
+      hash = "sha256-vScb83bm42CZ71nH4BQhcdGFilH8z6EQD/PbeTn5kaA=";
     };
     # Only the kernel module: NixOS needs the userspace tools from its own zfs.
     zfs = {
-      version = "7.3.7-3";
-      url = "${repo}/linux-cachyos-eac-zfs-7.3.7-3-x86_64.pkg.tar.zst";
-      hash = "sha256-NnpxUxXo9GhwGVcvvVf1Rsr+sNmLKo2bkF10J+Fjw9U=";
+      version = "7.3.9-1";
+      url = "${repo}/linux-cachyos-eac-zfs-7.3.9-1-x86_64.pkg.tar.zst";
+      hash = "sha256-TVKHaftoeKvYewjNPtklqUuKFSMuiEjpuhGxPbRey8M=";
     };
   };
 
@@ -66,15 +66,15 @@ in
   nvidia = {
     open = {
       driverVersion = "620.85.02";
-      version = "7.3.7-3";
-      url = "${repo}/linux-cachyos-eac-nvidia-open-7.3.7-3-x86_64.pkg.tar.zst";
-      hash = "sha256-3/l5p9AWC3tlnOW2xQ3ph7cXsAZ+ZGPOTxk/2hcqjfA=";
+      version = "7.3.9-1";
+      url = "${repo}/linux-cachyos-eac-nvidia-open-7.3.9-1-x86_64.pkg.tar.zst";
+      hash = "sha256-dxkaQCSfpNBEEHbJ/JqpIvf8Daun8lU8y2XF8hmeSUw=";
     };
     proprietary = {
-      driverVersion = "580.196.07";
-      version = "7.3.7-3";
-      url = "${repo}/linux-cachyos-eac-nvidia-580xx-7.3.7-3-x86_64.pkg.tar.zst";
-      hash = "sha256-K0izIj/GgNw3B6kXBeVqz/FYUdcgvGtxV8SW3KZSNSI=";
+      driverVersion = "580.196.11";
+      version = "7.3.9-1";
+      url = "${repo}/linux-cachyos-eac-nvidia-580xx-7.3.9-1-x86_64.pkg.tar.zst";
+      hash = "sha256-PSAsNw93K7oSFJo4hmb2XCBPQO/aizK2YDEU0gM7fTs=";
     };
   };
 

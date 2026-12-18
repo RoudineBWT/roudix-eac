@@ -3497,6 +3497,7 @@ ltc4260
 ltc4261
 ltc4282
 ltc4283
+ltc4286
 ltr390
 ltr501
 ltrf216a
@@ -4826,7 +4827,6 @@ phy_can_transceiver
 phy_cpcap_usb
 phy_exynos_usb2
 phy_generic
-phy_google_usb
 phy_gpio_vbus_usb
 phy_intel_lgm_emmc
 phy_isp1301
