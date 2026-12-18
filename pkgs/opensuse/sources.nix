@@ -10,7 +10,7 @@
 # writes the first; see ../vendor-kernel.nix for the second):
 #   nix build .#opensuse-kernel.vendored && cp result/* pkgs/opensuse/
 let
-  snapshot = "20261209";
+  snapshot = "20261216";
   mirrors = file: [
     "https://download.opensuse.org/history/${snapshot}/tumbleweed/repo/oss/${file}"
     "https://download.opensuse.org/tumbleweed/repo/oss/${file}"
@@ -44,8 +44,8 @@ in
     };
     v4l2loopback = {
       version = "0.15.4";
-      urls = mirrors "x86_64/v4l2loopback-kmp-default-0.15.4_k7.3.8_1-2.25.x86_64.rpm";
-      hash = "sha512-2RH//MQaeoG1KMVt+ghYkkPdKcjZ9rLnGuK1Xhu4SngIc5kBhewdVS/ZHzSUtjIHW7OGboQsIpJjTU/gtfH0Wg==";
+      urls = mirrors "x86_64/v4l2loopback-kmp-default-0.15.4_k7.3.8_1-2.26.x86_64.rpm";
+      hash = "sha512-cZkZvZ1iCLwoKqTKEGTZNGaMzji1ZkeKqlE1c8g+pSWE4IPDeM71TKwHzmAmiVUKXPr6Uu0XaWaeVaAS2w3m8w==";
     };
   };
 
