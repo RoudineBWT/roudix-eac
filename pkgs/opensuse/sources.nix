@@ -10,7 +10,7 @@
 # writes the first; see ../vendor-kernel.nix for the second):
 #   nix build .#opensuse-kernel.vendored && cp result/* pkgs/opensuse/
 let
-  snapshot = "20261216";
+  snapshot = "20261219";
   mirrors = file: [
     "https://download.opensuse.org/history/${snapshot}/tumbleweed/repo/oss/${file}"
     "https://download.opensuse.org/tumbleweed/repo/oss/${file}"
@@ -21,17 +21,17 @@ in
   release = "tumbleweed-${snapshot}";
 
   kernel = {
-    version = "7.3.8";
-    modDirVersion = "7.3.8-1-default";
+    version = "7.3.9";
+    modDirVersion = "7.3.9-1-default";
     # Vanilla source of the same upstream version, for kernelPackages tools
     # (turbostat, cpupower, ...). The kernel itself never builds from this.
     upstream = {
-      url = "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.8.tar.xz";
-      hash = "sha256-kuEY837JlxuyD5EUTMWQf6xK94mfYBCWgc4kYuDiLuw=";
+      url = "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.9.tar.xz";
+      hash = "sha256-C042r/po3P6F/uRXXhdgBg+/XUexeU1j+VCcGl3MNK4=";
     };
     rpm = {
-      urls = mirrors "x86_64/kernel-default-7.3.8-1.1.x86_64.rpm";
-      hash = "sha512-zCeovcpBaCdpacx1ry55tFsDOeRPybHn6auf7VoV/V80Foa9r8P+bc5hGN9//Vx1a0fZo3dtGYN6QkW0Z84GWw==";
+      urls = mirrors "x86_64/kernel-default-7.3.9-1.1.x86_64.rpm";
+      hash = "sha512-VfU7NOaF+RnZNrwuKQDUmk5ZmgvPiLy+A0iJiVXDDGQX2p3sjxZUDqo5jeShk0SeRZkmjcLkbD/OmHuEHEqJow==";
     };
   };
 
@@ -39,13 +39,13 @@ in
   kmps = {
     bcachefs = {
       version = "1.39.7";
-      urls = mirrors "x86_64/bcachefs-kmp-default-1.39.7_k7.3.8_1-1.6.x86_64.rpm";
-      hash = "sha512-k3kNYepwpUrn6wfM/2a18SYBvXlVluS1KTuN6p6kDuHBFsDoShgnTlQrvBIKgp97Pg98Wa9s5V0fjwpvnHYqbw==";
+      urls = mirrors "x86_64/bcachefs-kmp-default-1.39.7_k7.3.9_1-1.7.x86_64.rpm";
+      hash = "sha512-IJIn6tC05ruKtHDMQH+me0RO6mZdsstJOoxkQ/2aqWM2iGPnpXKxKoB0bmmxbwX889aIVvgjCONVHD+DyJcFig==";
     };
     v4l2loopback = {
       version = "0.15.4";
-      urls = mirrors "x86_64/v4l2loopback-kmp-default-0.15.4_k7.3.8_1-2.26.x86_64.rpm";
-      hash = "sha512-cZkZvZ1iCLwoKqTKEGTZNGaMzji1ZkeKqlE1c8g+pSWE4IPDeM71TKwHzmAmiVUKXPr6Uu0XaWaeVaAS2w3m8w==";
+      urls = mirrors "x86_64/v4l2loopback-kmp-default-0.15.4_k7.3.9_1-2.27.x86_64.rpm";
+      hash = "sha512-zyw/uQrM2CicNJv5KojJc1/A9i9lX07vuWbISAp9z1jeWKVU4iwTOSjspvLWX2cNkgxsn7RgVLmVJ+tSBp1VsQ==";
     };
   };
 
