@@ -9,7 +9,7 @@
 {
   lib,
   stdenvNoCC,
-  fetchurl,
+  callPackage,
   zstd,
   sbsigntool,
   openssl,
@@ -18,13 +18,14 @@
 
 let
   unpack = import ./unpack.nix;
+  fetchPkg = callPackage ./fetch-pkg.nix { };
 in
 stdenvNoCC.mkDerivation {
   pname = "cachyos-boot-chain";
   version = "systemd-boot-${sources.systemd-boot.version}";
 
-  bootPkg = import ./fetch-pkg.nix fetchurl sources.systemd-boot;
-  keyPkg = import ./fetch-pkg.nix fetchurl sources.signing-key;
+  bootPkg = fetchPkg sources.systemd-boot;
+  keyPkg = fetchPkg sources.signing-key;
   nativeBuildInputs = [
     zstd
     sbsigntool

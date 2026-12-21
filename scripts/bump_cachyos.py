@@ -16,7 +16,9 @@ module packages' dependencies, which pick NVIDIA's userspace out of nixpkgs).
 kernel-modules.list is refreshed by the workflow afterwards
 (`nix build .#cachyos-kernel.vendored`).
 
-A database that brings nothing new is not pinned. Never goes backwards.
+Each pin is followed on its own: systemd-boot and the signing key move even
+when the kernel doesn't, because CachyOS drops their old files too. A rebuild
+under the same version (new hash) is repinned. Never goes backwards.
 
 Writes bump-summary.md (the commit body) and, under GitHub Actions, the outputs
 `changed`, `title` (a bump was written) and `todo`, `todo_title` (it needs a
@@ -36,7 +38,7 @@ import sys
 import tarfile
 from pathlib import Path
 
-from pinlib import find_block, get_field, hex_to_sri, http_get, release_key, set_field, version_key
+from pinlib import find_block, get_field, hex_to_sri, http_get, set_field
 
 REPO = "https://mirror.cachyos.org/repo/x86_64/cachyos"
 DB_URL = f"{REPO}/cachyos.db"
@@ -110,8 +112,11 @@ def split_version(v: str) -> tuple[str, str]:
 
 def newer(a: str, b: str) -> bool:
     """Whether package version `a` is newer than `b`."""
-    (ab, ar), (bb, br) = split_version(a), split_version(b)
-    return (version_key(ab), release_key(ar)) > (version_key(bb), release_key(br))
+    def key(v: str) -> list[tuple[int, ...]]:
+        # "262.2_1-1" -> [(262, 2, 1), (1,)]; int() alone would read "2_1" as 21.
+        return [tuple(map(int, re.findall(r"\d+", part))) for part in split_version(v)]
+
+    return key(a) > key(b)
 
 
 # ── network pieces, split out for the tests ─────────────────────────────────
@@ -154,16 +159,18 @@ def set_driver_version(text: str, flavor: str, version: str | None) -> str:
     return text[:lo] + seg + text[hi:]
 
 
-def rewrite(text: str, pk: dict[str, dict], upstream_sri: str | None) -> str:
+def pin(text: str, path: list[str], info: dict, with_version: bool = True) -> str:
+    if with_version:
+        text = set_field(text, path, "version", info["version"])
+    text = set_field(text, path, "url", pkg_url(info))
+    return set_field(text, path, "hash", hex_to_sri(info["sha256"]))
+
+
+def rewrite_kernel(text: str, pk: dict[str, dict], upstream_sri: str | None) -> str:
+    """The kernel, its headers and modules: always moved together."""
     kernel = pk[KERNEL]
     pkgver = kernel["version"]
     base, _ = split_version(pkgver)
-
-    def pin(text: str, path: list[str], info: dict, with_version: bool = True) -> str:
-        if with_version:
-            text = set_field(text, path, "version", info["version"])
-        text = set_field(text, path, "url", pkg_url(info))
-        return set_field(text, path, "hash", hex_to_sri(info["sha256"]))
 
     text = set_field(text, [], "release", f"cachyos-eac-{pkgver}")
     text = set_field(text, ["kernel"], "version", base)
@@ -182,9 +189,27 @@ def rewrite(text: str, pk: dict[str, dict], upstream_sri: str | None) -> str:
     for flavor, pkg in NVIDIA.items():
         text = pin(text, ["nvidia", flavor], pk[pkg])
         text = set_driver_version(text, flavor, nvidia_driver_version(pk[pkg]))
-    text = pin(text, ["systemd-boot"], pk[BOOT])
-    text = pin(text, ["signing-key"], pk[KEY])
     return text
+
+
+def stale(text: str, path: list[str], info: dict, cur: str) -> bool:
+    """Whether the pin at `path` (at version `cur`) has to follow the database's `info`."""
+    if newer(info["version"], cur):
+        return True
+    if newer(cur, info["version"]):
+        return False
+    return (get_field(text, path, "url"), get_field(text, path, "hash")) != (pkg_url(info), hex_to_sri(info["sha256"]))
+
+
+def kernel_stale(text: str, pk: dict[str, dict]) -> bool:
+    cur = get_field(text, ["kernel"], "pkgver")
+    paths = {
+        KERNEL: ["kernel", "pkg"],
+        f"{KERNEL}-headers": ["kernel", "headers"],
+        **{pkg: ["kmods", name] for name, pkg in KMODS.items()},
+        **{pkg: ["nvidia", flavor] for flavor, pkg in NVIDIA.items()},
+    }
+    return any(stale(text, path, pk[name], cur) for name, path in paths.items())
 
 
 def pins(text: str) -> dict[str, str]:
@@ -208,23 +233,24 @@ def emit(**kv: str) -> None:
             f.write(f"{key}={value}\n")
 
 
-def todo(reason: str, title: str) -> int:
+def todo(problems: list[str], title: str) -> None:
+    listing = "".join(f"> {p}\n" for p in problems)
     Path("cachyos-todo.md").write_text(
-        f"The CachyOS EAC pins could not be bumped automatically:\n\n> {reason}\n\n"
+        f"Some CachyOS EAC pins could not be bumped automatically:\n\n{listing}\n"
         "The next scheduled run tries again. If it persists, repin by hand: "
         "`python3 scripts/bump_cachyos.py`, then "
         "`nix build .#cachyos-kernel.vendored && cp -L --no-preserve=mode result/* pkgs/cachyos/`.\n",
         encoding="utf-8",
     )
-    emit(changed="false", todo="true", todo_title=title)
-    print(f"todo: {reason}", file=sys.stderr)
-    return 0
+    emit(todo="true", todo_title=title)
+    for p in problems:
+        print(f"todo: {p}", file=sys.stderr)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--sources", default="pkgs/cachyos/sources.nix")
-    ap.add_argument("--dry-run", action="store_true", help="report the newest version only, write nothing")
+    ap.add_argument("--dry-run", action="store_true", help="report what would move, write nothing")
     args = ap.parse_args()
 
     sources = Path(args.sources)
@@ -234,51 +260,74 @@ def main() -> int:
     cur = get_field(text, ["kernel"], "pkgver")
 
     pk = read_packages(fetch_db())
-    missing = [n for n in (*FAMILY, BOOT, KEY) if n not in pk]
+    new_text = text
+    kconfig = None
+    problems: list[str] = []
+    title = "cachyos: manual bump needed"
+
+    # systemd-boot and the signing key don't depend on the kernel, so a kernel
+    # update that is stuck must not hold them back.
+    for path, name in ((["systemd-boot"], BOOT), (["signing-key"], KEY)):
+        if name not in pk:
+            problems.append(f"the package database has no {name}")
+            title = "cachyos: manual bump needed (packages missing)"
+        elif stale(new_text, path, pk[name], get_field(new_text, path, "version")):
+            new_text = pin(new_text, path, pk[name])
+
+    missing = [n for n in FAMILY if n not in pk]
+    versions = {n: pk[n]["version"] for n in FAMILY if n in pk}
     if missing:
-        return todo(f"the package database has no {', '.join(missing)}", "cachyos: manual bump needed (packages missing)")
-
-    versions = {n: pk[n]["version"] for n in FAMILY}
-    if len(set(versions.values())) != 1:
+        problems.append(f"the package database has no {', '.join(missing)}")
+        title = "cachyos: manual bump needed (packages missing)"
+    elif len(set(versions.values())) != 1:
         listing = ", ".join(f"{n} {v}" for n, v in versions.items())
-        return todo(
-            f"the kernel and its module packages are at different versions (an update is in progress?): {listing}",
-            "cachyos: manual bump needed (mixed versions)",
-        )
-    new = versions[KERNEL]
+        problems.append(f"the kernel and its module packages are at different versions (an update is in progress?): {listing}")
+        title = "cachyos: manual bump needed (mixed versions)"
+    elif kernel_stale(text, pk):
+        new = versions[KERNEL]
+        base, _ = split_version(new)
+        member = f"usr/lib/modules/{new}-cachyos-eac/build/.config"
+        headers = pk[f"{KERNEL}-headers"]
+        try:
+            if not args.dry_run:
+                kconfig = fetch_config(f"{REPO}/{headers['filename']}", headers["sha256"], member)
+        except (subprocess.CalledProcessError, RuntimeError) as e:
+            problems.append(f"could not read {member} from the headers package: {e}")
+            title = f"cachyos: manual bump needed ({new})"
+        else:
+            upstream_sri = None if args.dry_run else kernel_tarball_sri(base)
+            if upstream_sri is None and not args.dry_run:
+                print(f"warning: kernel.org has no linux-{base}.tar.xz hash; the upstream hash is left as it was", file=sys.stderr)
+            new_text = rewrite_kernel(new_text, pk, upstream_sri)
 
-    if not newer(new, cur):
-        print(f"cachyos pin is current: {cur} (database: {new})")
-        emit(changed="false", todo="false")
+    emit(todo="false")
+    if problems:
+        todo(problems, title)
+
+    if new_text == text:
+        print(f"cachyos pins: nothing to write (kernel {cur})")
+        emit(changed="false")
         return 0
 
-    print(f"linux-cachyos-eac {cur} -> {new}")
+    before, after = pins(text), pins(new_text)
+    moved = [n for n in after if before[n] != after[n]]
+    what = ", ".join(f"{n} {after[n]}" for n in moved) or "rebuilt packages"
+    print(f"cachyos: {what}")
     if args.dry_run:
-        emit(changed="false", todo="false")
+        emit(changed="false")
         return 0
 
-    base, _ = split_version(new)
-    member = f"usr/lib/modules/{new}-cachyos-eac/build/.config"
-    try:
-        kconfig = fetch_config(f"{REPO}/{pk[f'{KERNEL}-headers']['filename']}", pk[f"{KERNEL}-headers"]["sha256"], member)
-    except (subprocess.CalledProcessError, RuntimeError) as e:
-        return todo(f"could not read {member} from the headers package: {e}", f"cachyos: manual bump needed ({new})")
-    upstream_sri = kernel_tarball_sri(base)
-    if upstream_sri is None:
-        print(f"warning: kernel.org has no linux-{base}.tar.xz hash; the upstream hash is left as it was", file=sys.stderr)
-
-    new_text = rewrite(text, pk, upstream_sri)
     sources.write_text(new_text, encoding="utf-8")
-    config.write_bytes(kconfig)
+    if kconfig is not None:
+        config.write_bytes(kconfig)
     if not modules_list.exists():
         modules_list.write_text("", encoding="utf-8")  # the workflow regenerates it
 
-    before, after = pins(text), pins(new_text)
     rows = ["| Package | From | To |", "|---|---|---|"]
-    for name in dict.fromkeys([*before, *after]):
-        rows.append(f"| {name} | `{before.get(name, '-')}` | `{after.get(name, '-')}` |")
+    for name in after:
+        rows.append(f"| {name} | `{before[name]}` | `{after[name]}` |")
     body = [
-        "Bump the pinned CachyOS EAC artifacts (kernel, headers, module packages, systemd-boot and signing key).",
+        "Bump the pinned CachyOS EAC artifacts.",
         "",
         *rows,
         "",
@@ -287,7 +336,8 @@ def main() -> int:
         "**Read the diff**: these pins decide which signed boot chain the EAC entry runs.",
     ]
     Path("bump-summary.md").write_text("\n".join(body) + "\n", encoding="utf-8")
-    emit(changed="true", todo="false", title=f"cachyos: linux-cachyos-eac {new}")
+    title = f"cachyos: linux-cachyos-eac {after['kernel']}" if "kernel" in moved else f"cachyos: {what}"
+    emit(changed="true", title=title)
     return 0
 
 

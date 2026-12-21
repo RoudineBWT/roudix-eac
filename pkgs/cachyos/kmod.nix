@@ -7,7 +7,7 @@
 {
   lib,
   stdenvNoCC,
-  fetchurl,
+  callPackage,
   zstd,
   xz,
   kmod,
@@ -17,6 +17,7 @@
 let
   inherit (sources.kernel) modDirVersion;
   unpack = import ./unpack.nix;
+  fetchPkg = callPackage ./fetch-pkg.nix { };
 in
 {
   pname,
@@ -30,7 +31,7 @@ in
 
 stdenvNoCC.mkDerivation {
   inherit pname version;
-  src = import ./fetch-pkg.nix fetchurl { inherit url hash; };
+  src = fetchPkg { inherit url hash; };
   nativeBuildInputs = [
     zstd
     xz

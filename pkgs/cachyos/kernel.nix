@@ -9,11 +9,10 @@
 {
   lib,
   stdenvNoCC,
-  fetchurl,
+  callPackage,
   zstd,
   xz,
   sbsigntool,
-  callPackage,
   sources,
   # CachyOS EAC CA, as PEM (from boot-chain.nix).
   caPem,
@@ -25,6 +24,7 @@
 let
   inherit (sources.kernel) version modDirVersion;
   unpack = import ./unpack.nix;
+  fetchPkg = callPackage ./fetch-pkg.nix { };
 in
 callPackage ../vendor-kernel.nix {
   vendor = "cachyos";
@@ -38,8 +38,8 @@ callPackage ../vendor-kernel.nix {
   unpacked = stdenvNoCC.mkDerivation {
     pname = "linux-cachyos-eac-pkg";
     inherit version;
-    kernelPkgFile = import ./fetch-pkg.nix fetchurl sources.kernel.pkg;
-    headersPkgFile = import ./fetch-pkg.nix fetchurl sources.kernel.headers;
+    kernelPkgFile = fetchPkg sources.kernel.pkg;
+    headersPkgFile = fetchPkg sources.kernel.headers;
     nativeBuildInputs = [
       zstd
       xz
