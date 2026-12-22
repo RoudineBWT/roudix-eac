@@ -100,6 +100,8 @@ class Parsing(unittest.TestCase):
         self.assertFalse(bc.newer("7.3.5-2", "7.3.5-2"))
         self.assertFalse(bc.newer("7.3.4-9", "7.3.5-1"))
         self.assertEqual(bc.split_version("1:7.3.5-2"), ("7.3.5", "2"))
+        self.assertTrue(bc.newer("7.4-1", "7.3.9-1"))  # a new major.minor has no ".0"
+        self.assertTrue(bc.newer("7.4.1-1", "7.4-3"))
         self.assertTrue(bc.newer("262.3-1", "262.2_1-1"))
         self.assertTrue(bc.newer("262.2_2-1", "262.2_1-1"))
 
@@ -165,6 +167,13 @@ class BumpFlow(unittest.TestCase):
         pk = database("7.3.4-9", **{bc.BOOT: package(bc.BOOT, "262.1-1"), bc.KEY: pinned_database()[bc.KEY]})
         self.run_main(pk)
         self.assertEqual(self.src.read_text(), SOURCES)
+
+    def test_new_major_minor_is_pinned(self):
+        self.run_main(database("7.4-1"))
+        new = self.src.read_text()
+        self.assertEqual(pinlib.get_field(new, ["kernel"], "version"), "7.4")
+        self.assertEqual(pinlib.get_field(new, ["kernel"], "modDirVersion"), "7.4-1-cachyos-eac")
+        self.assertEqual(pinlib.get_field(new, ["kernel", "upstream"], "url"), "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.4.tar.xz")
 
     def test_boot_moves_without_a_new_kernel(self):
         pk = pinned_database()
