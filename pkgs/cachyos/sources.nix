@@ -79,9 +79,9 @@ in
   };
 
   systemd-boot = {
-    version = "262.3_1-1";
-    url = "${repo}/systemd-boot-cachyos-signed-262.3_1-1-x86_64.pkg.tar.zst";
-    hash = "sha256-wGxqrph0uej9h2hjPMWVxVhuuk4eyBoIhDkYUqgc6qQ=";
+    version = "263_1-1";
+    url = "${repo}/systemd-boot-cachyos-signed-263_1-1-x86_64.pkg.tar.zst";
+    hash = "sha256-KBh93vyXQdOQ/HLkceLXDz0mv6l9pv5kT6Kzr1iNZLE=";
   };
 
   # The CachyOS EAC CA certificate (`cachyos-eac-ca.der`).
